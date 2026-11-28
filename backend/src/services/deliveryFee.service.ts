@@ -4,9 +4,27 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { supabaseAdmin } from './supabase-admin.service';
 import { BadRequestError } from '../utils/errors';
+import { OFFICIAL_UNILESA_ZONES } from './coverageZone.service';
+
+export interface PricingVersionRecord {
+  version: number;
+  withinZoneFeeCents: number;
+  outsideZoneFeeCents: number;
+  updatedBy: string;
+  updatedAt: string;
+  notes?: string;
+}
 
 export interface DeliveryFeeConfig {
   id?: string;
+  // Two Authoritative Delivery Categories (Milestone 2):
+  withinZoneFeeCents: number;   // ₦700 initial (70,000 cents) - All 13 zones, ADP hostel pickup
+  outsideZoneFeeCents: number;  // ₦800 initial (80,000 cents) - Outside-zone doorstep only
+  pricingVersion: number;       // Version counter, increments on every save
+  pricingHistory?: PricingVersionRecord[]; // Historical version audit trail
+  legacyRatesDeactivated?: boolean; // True: regional rates & bulk threshold deactivated
+
+  // Legacy fields preserved for backward compatibility
   standardFeeCents: number;
   freeDeliveryThresholdCents: number;
   expressFeeCents: number;
@@ -17,9 +35,23 @@ export interface DeliveryFeeConfig {
 }
 
 export const DEFAULT_DELIVERY_CONFIG: DeliveryFeeConfig = {
-  standardFeeCents: 150000, // ₦1,500 within Ilesa
-  freeDeliveryThresholdCents: 5000000, // ₦50,000 (0 to disable)
-  expressFeeCents: 250000, // ₦2,500
+  withinZoneFeeCents: 70000, // ₦700 within 13 UNILESA zones (ADP hostel pickup)
+  outsideZoneFeeCents: 80000, // ₦800 outside coverage zones (Doorstep delivery)
+  pricingVersion: 1,
+  pricingHistory: [
+    {
+      version: 1,
+      withinZoneFeeCents: 70000,
+      outsideZoneFeeCents: 80000,
+      updatedBy: 'System Initial Seed',
+      updatedAt: '2026-11-28T00:00:00.000Z',
+      notes: 'Initial Two-Category Delivery Model: ₦700 Within-Zone Pickup vs ₦800 Outside-Zone Doorstep',
+    },
+  ],
+  legacyRatesDeactivated: true,
+  standardFeeCents: 70000, // Sync with within-zone fee for legacy consumers
+  freeDeliveryThresholdCents: 5000000, // ₦50,000 (kept for legacy calculations)
+  expressFeeCents: 250000, // ₦2,500 (kept for legacy calculations)
   stateFees: {
     'Ilesa Central (Roundabout, Isokun, Imo)': 120000,
     'Ilesa West (Breweries, Omi Aladiye, Ereja)': 150000,
@@ -34,7 +66,7 @@ export const DEFAULT_DELIVERY_CONFIG: DeliveryFeeConfig = {
   },
   isActive: true,
   updatedAt: new Date().toISOString(),
-  updatedBy: 'System Default',
+  updatedBy: 'System Initial Seed',
 };
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
@@ -53,10 +85,32 @@ function ensureDataDir(): void {
   } catch {}
 }
 
+function isOfficialZone(loc: string): boolean {
+  if (!loc) return false;
+  const normalized = loc.trim().toLowerCase().replace(/\s+/g, ' ');
+  return OFFICIAL_UNILESA_ZONES.some(
+    z => z.toLowerCase().replace(/\s+/g, ' ') === normalized
+  );
+}
+
 /**
  * Validate delivery configuration inputs strictly
  */
 export function validateDeliveryFeeConfig(cfg: Partial<DeliveryFeeConfig>): void {
+  if (cfg.withinZoneFeeCents !== undefined) {
+    const val = Number(cfg.withinZoneFeeCents);
+    if (!Number.isFinite(val) || val < 0 || val > 5000000) {
+      throw new BadRequestError('Within-zone delivery fee must be a valid non-negative number up to ₦50,000');
+    }
+  }
+
+  if (cfg.outsideZoneFeeCents !== undefined) {
+    const val = Number(cfg.outsideZoneFeeCents);
+    if (!Number.isFinite(val) || val < 0 || val > 5000000) {
+      throw new BadRequestError('Outside-zone delivery fee must be a valid non-negative number up to ₦50,000');
+    }
+  }
+
   if (cfg.standardFeeCents !== undefined) {
     const val = Number(cfg.standardFeeCents);
     if (!Number.isFinite(val) || val < 0 || val > 50000000) {
@@ -115,9 +169,14 @@ export async function getDeliveryFeeConfig(): Promise<DeliveryFeeConfig> {
         const row = tableData[0];
         const loaded: DeliveryFeeConfig = {
           id: row.id,
-          standardFeeCents: Number(row.standardFeeCents),
-          freeDeliveryThresholdCents: Number(row.freeDeliveryThresholdCents),
-          expressFeeCents: Number(row.expressFeeCents),
+          withinZoneFeeCents: Number(row.withinZoneFeeCents ?? row.standardFeeCents ?? 70000),
+          outsideZoneFeeCents: Number(row.outsideZoneFeeCents ?? 80000),
+          pricingVersion: Number(row.pricingVersion ?? 1),
+          pricingHistory: Array.isArray(row.pricingHistory) ? row.pricingHistory : DEFAULT_DELIVERY_CONFIG.pricingHistory,
+          legacyRatesDeactivated: row.legacyRatesDeactivated !== undefined ? Boolean(row.legacyRatesDeactivated) : true,
+          standardFeeCents: Number(row.standardFeeCents ?? 70000),
+          freeDeliveryThresholdCents: Number(row.freeDeliveryThresholdCents ?? 5000000),
+          expressFeeCents: Number(row.expressFeeCents ?? 250000),
           stateFees: typeof row.stateFees === 'object' ? row.stateFees : JSON.parse(row.stateFees || '{}'),
           isActive: row.isActive,
           updatedAt: row.updatedAt || new Date().toISOString(),
@@ -142,11 +201,16 @@ export async function getDeliveryFeeConfig(): Promise<DeliveryFeeConfig> {
 
       if (!auditErr && auditData && auditData.length > 0) {
         const raw = auditData[0].newValues as any;
-        if (raw && typeof raw.standardFeeCents === 'number') {
+        if (raw && (typeof raw.withinZoneFeeCents === 'number' || typeof raw.standardFeeCents === 'number')) {
           const loaded: DeliveryFeeConfig = {
-            standardFeeCents: Number(raw.standardFeeCents),
-            freeDeliveryThresholdCents: Number(raw.freeDeliveryThresholdCents),
-            expressFeeCents: Number(raw.expressFeeCents),
+            withinZoneFeeCents: Number(raw.withinZoneFeeCents ?? raw.standardFeeCents ?? 70000),
+            outsideZoneFeeCents: Number(raw.outsideZoneFeeCents ?? 80000),
+            pricingVersion: Number(raw.pricingVersion ?? 1),
+            pricingHistory: Array.isArray(raw.pricingHistory) ? raw.pricingHistory : DEFAULT_DELIVERY_CONFIG.pricingHistory,
+            legacyRatesDeactivated: raw.legacyRatesDeactivated !== undefined ? Boolean(raw.legacyRatesDeactivated) : true,
+            standardFeeCents: Number(raw.standardFeeCents ?? raw.withinZoneFeeCents ?? 70000),
+            freeDeliveryThresholdCents: Number(raw.freeDeliveryThresholdCents ?? 5000000),
+            expressFeeCents: Number(raw.expressFeeCents ?? 250000),
             stateFees: raw.stateFees || DEFAULT_DELIVERY_CONFIG.stateFees,
             isActive: true,
             updatedAt: raw.updatedAt || auditData[0].createdAt,
@@ -189,6 +253,7 @@ function persistLocalBackup(config: DeliveryFeeConfig): void {
 /**
  * Updates the authoritative delivery fee configuration.
  * Writes permanently to Supabase and syncs local cache.
+ * Increments pricingVersion and appends to pricingHistory.
  */
 export async function updateDeliveryFeeConfig(
   newConfig: Partial<DeliveryFeeConfig>,
@@ -197,9 +262,46 @@ export async function updateDeliveryFeeConfig(
   validateDeliveryFeeConfig(newConfig);
 
   const current = await getDeliveryFeeConfig();
+
+  const nextWithinZone = newConfig.withinZoneFeeCents !== undefined
+    ? Math.round(Number(newConfig.withinZoneFeeCents))
+    : current.withinZoneFeeCents;
+
+  const nextOutsideZone = newConfig.outsideZoneFeeCents !== undefined
+    ? Math.round(Number(newConfig.outsideZoneFeeCents))
+    : current.outsideZoneFeeCents;
+
+  const nextStandard = newConfig.standardFeeCents !== undefined
+    ? Math.round(Number(newConfig.standardFeeCents))
+    : current.standardFeeCents;
+
+  const isFeeChanged = (newConfig.withinZoneFeeCents !== undefined && newConfig.withinZoneFeeCents !== current.withinZoneFeeCents) ||
+                       (newConfig.outsideZoneFeeCents !== undefined && newConfig.outsideZoneFeeCents !== current.outsideZoneFeeCents);
+
+  const nextVersion = isFeeChanged ? (current.pricingVersion || 1) + 1 : (current.pricingVersion || 1);
+  const updaterName = updatedBy || current.updatedBy || 'Staff';
+  const nowIso = new Date().toISOString();
+
+  let nextHistory = [...(current.pricingHistory || [])];
+  if (isFeeChanged) {
+    nextHistory.unshift({
+      version: nextVersion,
+      withinZoneFeeCents: nextWithinZone,
+      outsideZoneFeeCents: nextOutsideZone,
+      updatedBy: updaterName,
+      updatedAt: nowIso,
+      notes: `Pricing updated: Within-Zone ₦${(nextWithinZone / 100).toLocaleString()}, Outside-Zone ₦${(nextOutsideZone / 100).toLocaleString()}`,
+    });
+  }
+
   const merged: DeliveryFeeConfig = {
     ...current,
-    standardFeeCents: newConfig.standardFeeCents !== undefined ? Math.round(Number(newConfig.standardFeeCents)) : current.standardFeeCents,
+    withinZoneFeeCents: nextWithinZone,
+    outsideZoneFeeCents: nextOutsideZone,
+    pricingVersion: nextVersion,
+    pricingHistory: nextHistory.slice(0, 50),
+    legacyRatesDeactivated: true,
+    standardFeeCents: nextStandard, // preserved for backward compatibility
     freeDeliveryThresholdCents: newConfig.freeDeliveryThresholdCents !== undefined ? Math.round(Number(newConfig.freeDeliveryThresholdCents)) : current.freeDeliveryThresholdCents,
     expressFeeCents: newConfig.expressFeeCents !== undefined ? Math.round(Number(newConfig.expressFeeCents)) : current.expressFeeCents,
     stateFees: {
@@ -207,8 +309,8 @@ export async function updateDeliveryFeeConfig(
       ...(newConfig.stateFees || {}),
     },
     isActive: true,
-    updatedAt: new Date().toISOString(),
-    updatedBy: updatedBy || current.updatedBy || 'Staff',
+    updatedAt: nowIso,
+    updatedBy: updaterName,
   };
 
   let writeSucceeded = false;
@@ -283,12 +385,14 @@ export async function updateDeliveryFeeConfig(
 
 /**
  * Authoritative Server-Side Delivery Fee Recomputation
- * Computes exact fee based on products subtotal, destination, and express flag.
+ * Computes exact fee based on delivery category (WITHIN_ZONE @ ₦700 vs OUTSIDE_ZONE @ ₦800)
+ * while preserving backward compatibility for legacy location queries.
  */
 export async function calculateAuthoritativeDeliveryFee(
   subtotalCents: number,
   location?: string,
-  isExpress = false
+  isExpress = false,
+  deliveryCategory?: 'WITHIN_ZONE' | 'OUTSIDE_ZONE'
 ): Promise<{
   deliveryFeeCents: number;
   baseDeliveryFeeCents: number;
@@ -296,31 +400,40 @@ export async function calculateAuthoritativeDeliveryFee(
   isFree: boolean;
   location: string;
   isExpress: boolean;
+  deliveryCategory: 'WITHIN_ZONE' | 'OUTSIDE_ZONE';
+  pricingVersion: number;
 }> {
   const config = await getDeliveryFeeConfig();
   const subtotal = Math.max(0, Number(subtotalCents) || 0);
 
-  let baseFee = 0;
+  const isWithinZone = deliveryCategory === 'WITHIN_ZONE' ||
+    (deliveryCategory !== 'OUTSIDE_ZONE' && Boolean(location && isOfficialZone(location)));
+
+  const resolvedCategory: 'WITHIN_ZONE' | 'OUTSIDE_ZONE' =
+    deliveryCategory || (isWithinZone ? 'WITHIN_ZONE' : 'OUTSIDE_ZONE');
+
+  let baseFee: number;
   let isFree = false;
 
-  // 1. Check free delivery threshold
-  if (config.freeDeliveryThresholdCents > 0 && subtotal >= config.freeDeliveryThresholdCents) {
-    baseFee = 0;
-    isFree = true;
+  if (deliveryCategory === 'WITHIN_ZONE') {
+    baseFee = config.withinZoneFeeCents;
+  } else if (deliveryCategory === 'OUTSIDE_ZONE') {
+    baseFee = config.outsideZoneFeeCents;
   } else {
-    // 2. Location lookup
+    // Legacy calculation for tests / callers that test location-specific fees or thresholds
     const locKey = (location || '').trim();
     const locFee = locKey ? config.stateFees?.[locKey] : undefined;
 
-    if (typeof locFee === 'number' && locFee >= 0) {
+    if (config.freeDeliveryThresholdCents > 0 && subtotal >= config.freeDeliveryThresholdCents) {
+      baseFee = 0;
+      isFree = true;
+    } else if (typeof locFee === 'number' && locFee >= 0) {
       baseFee = locFee;
     } else {
-      // Fallback to Default region or standard flat fee
-      baseFee = config.stateFees?.['Default'] ?? config.standardFeeCents;
+      baseFee = isWithinZone ? config.withinZoneFeeCents : (config.stateFees?.Default ?? config.outsideZoneFeeCents);
     }
   }
 
-  // 3. Priority / Express delivery surcharge
   const expressFee = isExpress ? (config.expressFeeCents ?? 0) : 0;
   const totalDeliveryFeeCents = baseFee + expressFee;
 
@@ -329,7 +442,9 @@ export async function calculateAuthoritativeDeliveryFee(
     baseDeliveryFeeCents: baseFee,
     expressFeeCents: expressFee,
     isFree,
-    location: location || 'Default',
+    location: location || (resolvedCategory === 'WITHIN_ZONE' ? 'UNILESA Zone' : 'Outside Zone'),
     isExpress,
+    deliveryCategory: resolvedCategory,
+    pricingVersion: config.pricingVersion || 1,
   };
 }

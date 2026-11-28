@@ -206,5 +206,64 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
       const errMsg = res.body.error || res.body.message;
       expect(errMsg).toMatch(/Payment amount mismatch/);
     });
+
+    it('Milestone 2: should support within-zone (₦700) and outside-zone (₦800) fees with pricing versioning', async () => {
+      // 1. Check default authoritative delivery fees
+      const config = await getDeliveryFeeConfig();
+      expect(config.withinZoneFeeCents).toBe(70000); // ₦700
+      expect(config.outsideZoneFeeCents).toBe(80000); // ₦800
+      expect(config.pricingVersion).toBeGreaterThanOrEqual(1);
+
+      // 2. Calculate authoritative fee for WITHIN_ZONE
+      const withinZoneRes = await calculateAuthoritativeDeliveryFee(
+        1000000,
+        'NNPC',
+        false,
+        'WITHIN_ZONE'
+      );
+      expect(withinZoneRes.deliveryFeeCents).toBe(70000);
+      expect(withinZoneRes.deliveryCategory).toBe('WITHIN_ZONE');
+
+      // 3. Calculate authoritative fee for OUTSIDE_ZONE
+      const outsideZoneRes = await calculateAuthoritativeDeliveryFee(
+        1000000,
+        'Iragbiji Road, Osogbo',
+        false,
+        'OUTSIDE_ZONE'
+      );
+      expect(outsideZoneRes.deliveryFeeCents).toBe(80000);
+      expect(outsideZoneRes.deliveryCategory).toBe('OUTSIDE_ZONE');
+
+      // 4. Update fees and verify pricing version increments and history is recorded
+      const initialVersion = config.pricingVersion || 1;
+      const updated = await updateDeliveryFeeConfig(
+        {
+          withinZoneFeeCents: 75000, // ₦750
+          outsideZoneFeeCents: 85000, // ₦850
+        },
+        'Admin M2 Test'
+      );
+      expect(updated.pricingVersion).toBe(initialVersion + 1);
+      expect(updated.withinZoneFeeCents).toBe(75000);
+      expect(updated.outsideZoneFeeCents).toBe(85000);
+      expect(updated.pricingHistory?.length).toBeGreaterThan(0);
+
+      // 5. Test validation rejection for negative fees
+      expect(() => {
+        validateDeliveryFeeConfig({ withinZoneFeeCents: -100 });
+      }).toThrow(/non-negative/);
+      expect(() => {
+        validateDeliveryFeeConfig({ outsideZoneFeeCents: -200 });
+      }).toThrow(/non-negative/);
+
+      // Restore defaults
+      await updateDeliveryFeeConfig(
+        {
+          withinZoneFeeCents: 70000,
+          outsideZoneFeeCents: 80000,
+        },
+        'Restore Defaults'
+      );
+    });
   });
 });

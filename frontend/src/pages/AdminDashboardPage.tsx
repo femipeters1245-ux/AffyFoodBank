@@ -83,6 +83,17 @@ export interface AdminOrder {
 }
 
 export interface DeliveryFeeSettings {
+  withinZoneFeeNaira: number;
+  outsideZoneFeeNaira: number;
+  pricingVersion?: number;
+  pricingHistory?: Array<{
+    version: number;
+    withinZoneFeeCents: number;
+    outsideZoneFeeCents: number;
+    updatedBy: string;
+    updatedAt: string;
+    note?: string;
+  }>;
   standardFeeNaira: number;
   freeDeliveryThresholdNaira: number;
   expressFeeNaira: number;
@@ -847,13 +858,17 @@ export const AdminDashboardPage: React.FC = () => {
     }
   }, [activeTab, loadAdpRates, loadAdpEarnings]);
 
-  // Delivery fee configuration state (Staff & Admin can configure delivery rates for Ilesa, Osun State)
+  // Delivery fee configuration state (Authoritative Affy Delivery Model)
   const [deliveryConfig, setDeliveryConfig] = useState<DeliveryFeeSettings>(() => {
     try {
       const saved = localStorage.getItem('affy_delivery_fee_config');
       if (saved) {
         const p = JSON.parse(saved);
         return {
+          withinZoneFeeNaira: (p.withinZoneFeeCents ?? 70000) / 100,
+          outsideZoneFeeNaira: (p.outsideZoneFeeCents ?? 80000) / 100,
+          pricingVersion: p.pricingVersion ?? 1,
+          pricingHistory: Array.isArray(p.pricingHistory) ? p.pricingHistory : [],
           standardFeeNaira: (p.standardFeeCents ?? 150000) / 100,
           freeDeliveryThresholdNaira: (p.freeDeliveryThresholdCents ?? 5000000) / 100,
           expressFeeNaira: (p.expressFeeCents ?? 250000) / 100,
@@ -875,6 +890,10 @@ export const AdminDashboardPage: React.FC = () => {
       }
     } catch {}
     return {
+      withinZoneFeeNaira: 700,
+      outsideZoneFeeNaira: 800,
+      pricingVersion: 1,
+      pricingHistory: [],
       standardFeeNaira: 1500,
       freeDeliveryThresholdNaira: 50000,
       expressFeeNaira: 2500,
@@ -899,7 +918,7 @@ export const AdminDashboardPage: React.FC = () => {
   useEffect(() => {
     adminApi.getDeliveryFee()
       .then((res: any) => {
-        if (res && typeof res.standardFeeCents === 'number') {
+        if (res && (typeof res.withinZoneFeeCents === 'number' || typeof res.standardFeeCents === 'number')) {
           const loadedStateFees: Record<string, number> = {};
           if (res.stateFees && typeof res.stateFees === 'object') {
             for (const [k, v] of Object.entries(res.stateFees)) {
@@ -907,7 +926,11 @@ export const AdminDashboardPage: React.FC = () => {
             }
           }
           const loaded: DeliveryFeeSettings = {
-            standardFeeNaira: res.standardFeeCents / 100,
+            withinZoneFeeNaira: (res.withinZoneFeeCents ?? 70000) / 100,
+            outsideZoneFeeNaira: (res.outsideZoneFeeCents ?? 80000) / 100,
+            pricingVersion: res.pricingVersion ?? 1,
+            pricingHistory: Array.isArray(res.pricingHistory) ? res.pricingHistory : [],
+            standardFeeNaira: (res.standardFeeCents ?? 150000) / 100,
             freeDeliveryThresholdNaira: (res.freeDeliveryThresholdCents ?? 5000000) / 100,
             expressFeeNaira: (res.expressFeeCents ?? 250000) / 100,
             stateFeesNaira: Object.keys(loadedStateFees).length > 0 ? loadedStateFees : deliveryConfig.stateFeesNaira,
@@ -916,6 +939,10 @@ export const AdminDashboardPage: React.FC = () => {
           };
           setDeliveryConfig(loaded);
           localStorage.setItem('affy_delivery_fee_config', JSON.stringify({
+            withinZoneFeeCents: res.withinZoneFeeCents,
+            outsideZoneFeeCents: res.outsideZoneFeeCents,
+            pricingVersion: res.pricingVersion,
+            pricingHistory: res.pricingHistory,
             standardFeeCents: res.standardFeeCents,
             freeDeliveryThresholdCents: res.freeDeliveryThresholdCents,
             expressFeeCents: res.expressFeeCents,
@@ -932,10 +959,20 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleSaveDeliveryConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    const withinZone = Number(deliveryConfig.withinZoneFeeNaira);
+    const outsideZone = Number(deliveryConfig.outsideZoneFeeNaira);
     const standard = Number(deliveryConfig.standardFeeNaira);
     const threshold = Number(deliveryConfig.freeDeliveryThresholdNaira);
     const express = Number(deliveryConfig.expressFeeNaira);
 
+    if (isNaN(withinZone) || withinZone < 0 || withinZone > 50000) {
+      showToast('⚠️ Within-zone fee must be a non-negative number up to ₦50,000');
+      return;
+    }
+    if (isNaN(outsideZone) || outsideZone < 0 || outsideZone > 50000) {
+      showToast('⚠️ Outside-zone fee must be a non-negative number up to ₦50,000');
+      return;
+    }
     if (isNaN(standard) || standard < 0 || standard > 500000) {
       showToast('⚠️ Standard fee must be a non-negative number up to ₦500,000');
       return;
@@ -951,6 +988,8 @@ export const AdminDashboardPage: React.FC = () => {
 
     setSavingDeliveryFee(true);
     const payload = {
+      withinZoneFeeCents: Math.round(withinZone * 100),
+      outsideZoneFeeCents: Math.round(outsideZone * 100),
       standardFeeCents: Math.round(standard * 100),
       freeDeliveryThresholdCents: Math.round(threshold * 100),
       expressFeeCents: Math.round(express * 100),
@@ -969,15 +1008,17 @@ export const AdminDashboardPage: React.FC = () => {
       localStorage.setItem('affy_delivery_fee_config', JSON.stringify(confirmedConfig));
       window.dispatchEvent(new Event('affy_delivery_fee_updated'));
 
-      if (res?.config?.updatedAt) {
-        setDeliveryConfig(prev => ({
-          ...prev,
-          updatedAt: res.config.updatedAt,
-          updatedBy: res.config.updatedBy || prev.updatedBy,
-        }));
-      }
+      setDeliveryConfig(prev => ({
+        ...prev,
+        withinZoneFeeNaira: (confirmedConfig.withinZoneFeeCents ?? payload.withinZoneFeeCents) / 100,
+        outsideZoneFeeNaira: (confirmedConfig.outsideZoneFeeCents ?? payload.outsideZoneFeeCents) / 100,
+        pricingVersion: confirmedConfig.pricingVersion ?? prev.pricingVersion,
+        pricingHistory: Array.isArray(confirmedConfig.pricingHistory) ? confirmedConfig.pricingHistory : prev.pricingHistory,
+        updatedAt: confirmedConfig.updatedAt || new Date().toISOString(),
+        updatedBy: confirmedConfig.updatedBy || prev.updatedBy,
+      }));
 
-      showToast('✅ Delivery rates saved to Supabase and deployed to customer checkout!');
+      showToast('✅ Delivery rates and pricing version saved to Supabase and deployed to checkout!');
     } catch (err: any) {
       console.error('Failed to save delivery fees to database:', err);
       const errMsg = err?.response?.data?.message || err?.message || 'Failed to save delivery fees';
@@ -2376,7 +2417,7 @@ export const AdminDashboardPage: React.FC = () => {
       )}
 
       {/* =========================================================================
-          TAB 3.5: SET DELIVERY FEES & LOGISTICS CONFIGURATION
+          TAB 3.5: SET DELIVERY FEES & LOGISTICS CONFIGURATION (Milestone 2)
       ========================================================================= */}
       {activeTab === 'delivery-fee' && (
         <div className="space-y-6">
@@ -2388,61 +2429,70 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
                 <h2 className="text-xl font-black text-slate-900">Set Customer Delivery Fees</h2>
                 <p className="text-xs text-slate-500 mt-1 max-w-xl">
-                  Configure real-time delivery costs applied to customer orders at checkout. Set standard flat shipping, state-by-state rates, and free delivery bulk thresholds.
+                  Configure real-time delivery fees enforced at customer checkout. Under the Affy Delivery Model, customers within the 13 UNILESA zones pick up at approved ADP hostels for a flat within-zone fee, while customers outside receive doorstep delivery for an outside-zone fee.
                 </p>
               </div>
 
-              {/* Status Badge */}
-              <div className="flex items-center space-x-3 bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-2xl">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <div className="text-left">
-                  <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Live Customer Fee</div>
-                  <div className="text-sm font-black text-slate-900">₦{Number(deliveryConfig.standardFeeNaira).toLocaleString()}</div>
+              {/* Status & Version Badges */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center space-x-2 bg-indigo-50 border border-indigo-200 px-3.5 py-2 rounded-2xl">
+                  <span className="text-[10px] text-indigo-700 font-bold uppercase tracking-wider">Pricing Version</span>
+                  <span className="text-sm font-black text-indigo-900">v{deliveryConfig.pricingVersion ?? 1}</span>
+                </div>
+                <div className="flex items-center space-x-3 bg-slate-50 border border-slate-200 px-4 py-2.5 rounded-2xl">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <div className="text-left">
+                    <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Within-Zone Fee</div>
+                    <div className="text-sm font-black text-slate-900">₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()}</div>
+                  </div>
                 </div>
               </div>
             </div>
 
             <form onSubmit={handleSaveDeliveryConfig} className="space-y-8 pt-6">
-              {/* Core Global Delivery Rates */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="p-5 bg-slate-50/70 border border-slate-200/80 rounded-2xl space-y-3">
+              {/* Core Delivery Fee Model (The Two Authoritative Categories) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Setting A: Within-Zone Delivery Fee */}
+                <div className="p-6 bg-emerald-50/40 border-2 border-emerald-200/80 rounded-3xl space-y-4">
                   <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-slate-800">
-                      Standard Flat Delivery Fee (₦)
-                    </label>
-                    <span className="text-[10px] bg-brand-50 text-brand-700 px-2 py-0.5 rounded font-bold">Primary</span>
+                    <div>
+                      <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-black uppercase">Category A</span>
+                      <h3 className="text-sm font-black text-slate-900 mt-1">Within-Zone Delivery Fee (₦)</h3>
+                    </div>
+                    <span className="text-xs bg-emerald-600 text-white px-2.5 py-1 rounded-full font-bold">ADP Hostel Pickup Only</span>
                   </div>
                   <div className="relative">
-                    <span className="absolute left-3.5 top-3 text-slate-400 font-bold text-sm">₦</span>
+                    <span className="absolute left-4 top-3 text-slate-400 font-bold text-base">₦</span>
                     <input
                       type="number"
                       required
                       min={0}
-                      step={100}
-                      value={deliveryConfig.standardFeeNaira}
+                      step={50}
+                      value={deliveryConfig.withinZoneFeeNaira}
                       onChange={(e) =>
                         setDeliveryConfig({
                           ...deliveryConfig,
-                          standardFeeNaira: Number(e.target.value),
+                          withinZoneFeeNaira: Number(e.target.value),
                         })
                       }
-                      className="w-full pl-8 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      className="w-full pl-9 pr-4 py-3 bg-white border border-emerald-300 rounded-2xl text-base font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
                     />
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    Default flat shipping cost charged for all standard doorstep deliveries.
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Applies to all <strong>13 official coverage zones</strong>. Inside coverage zones, delivery is strictly for customer pickup at verified student ADP hostel ports. There is no doorstep delivery inside zones.
                   </p>
-                  {/* Quick Presets */}
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {[1500, 2000, 2500, 3000, 4000].map((preset) => (
+                  {/* Presets */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase">Presets:</span>
+                    {[500, 600, 700, 800, 1000].map((preset) => (
                       <button
                         key={preset}
                         type="button"
-                        onClick={() => setDeliveryConfig({ ...deliveryConfig, standardFeeNaira: preset })}
-                        className={`text-[10px] px-2 py-1 rounded-lg font-bold border transition-colors ${
-                          deliveryConfig.standardFeeNaira === preset
-                            ? 'bg-brand-600 text-white border-brand-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        onClick={() => setDeliveryConfig({ ...deliveryConfig, withinZoneFeeNaira: preset })}
+                        className={`text-xs px-2.5 py-1 rounded-xl font-bold border transition-colors ${
+                          deliveryConfig.withinZoneFeeNaira === preset
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-emerald-50'
                         }`}
                       >
                         ₦{preset.toLocaleString()}
@@ -2451,90 +2501,47 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-5 bg-slate-50/70 border border-slate-200/80 rounded-2xl space-y-3">
+                {/* Setting B: Outside-Zone Delivery Fee */}
+                <div className="p-6 bg-blue-50/40 border-2 border-blue-200/80 rounded-3xl space-y-4">
                   <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-slate-800">
-                      Free Delivery Threshold (₦)
-                    </label>
-                    <span className="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded font-bold">Bulk Incentive</span>
+                    <div>
+                      <span className="text-[10px] bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-black uppercase">Category B</span>
+                      <h3 className="text-sm font-black text-slate-900 mt-1">Outside-Zone Delivery Fee (₦)</h3>
+                    </div>
+                    <span className="text-xs bg-blue-600 text-white px-2.5 py-1 rounded-full font-bold">Doorstep Delivery Only</span>
                   </div>
                   <div className="relative">
-                    <span className="absolute left-3.5 top-3 text-slate-400 font-bold text-sm">₦</span>
+                    <span className="absolute left-4 top-3 text-slate-400 font-bold text-base">₦</span>
                     <input
                       type="number"
                       required
                       min={0}
-                      step={5000}
-                      value={deliveryConfig.freeDeliveryThresholdNaira}
+                      step={50}
+                      value={deliveryConfig.outsideZoneFeeNaira}
                       onChange={(e) =>
                         setDeliveryConfig({
                           ...deliveryConfig,
-                          freeDeliveryThresholdNaira: Number(e.target.value),
+                          outsideZoneFeeNaira: Number(e.target.value),
                         })
                       }
-                      className="w-full pl-8 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      className="w-full pl-9 pr-4 py-3 bg-white border border-blue-300 rounded-2xl text-base font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-xs"
                     />
                   </div>
-                  <p className="text-[11px] text-slate-500">
-                    Orders at or above this amount receive 100% free delivery. Set to 0 to disable.
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Applies to real addresses <strong>outside the 13 coverage zones</strong> across Osun State and Nigeria. Dispatched directly via doorstep courier to the customer's home or business address.
                   </p>
                   {/* Presets */}
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {[0, 50000, 100000, 150000, 200000].map((preset) => (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase">Presets:</span>
+                    {[600, 700, 800, 1000, 1200].map((preset) => (
                       <button
                         key={preset}
                         type="button"
-                        onClick={() => setDeliveryConfig({ ...deliveryConfig, freeDeliveryThresholdNaira: preset })}
-                        className={`text-[10px] px-2 py-1 rounded-lg font-bold border transition-colors ${
-                          deliveryConfig.freeDeliveryThresholdNaira === preset
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {preset === 0 ? 'Disabled' : `₦${preset / 1000}k`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-5 bg-slate-50/70 border border-slate-200/80 rounded-2xl space-y-3">
-                  <div className="flex justify-between items-center">
-                    <label className="text-xs font-bold text-slate-800">
-                      Express / Priority Delivery (₦)
-                    </label>
-                    <span className="text-[10px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded font-bold">Same Day</span>
-                  </div>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-3 text-slate-400 font-bold text-sm">₦</span>
-                    <input
-                      type="number"
-                      required
-                      min={0}
-                      step={500}
-                      value={deliveryConfig.expressFeeNaira}
-                      onChange={(e) =>
-                        setDeliveryConfig({
-                          ...deliveryConfig,
-                          expressFeeNaira: Number(e.target.value),
-                        })
-                      }
-                      className="w-full pl-8 pr-4 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Surcharge for priority direct dispatch within 3-6 hours of harvest aggregation.
-                  </p>
-                  {/* Presets */}
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {[3500, 5000, 7500, 10000].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setDeliveryConfig({ ...deliveryConfig, expressFeeNaira: preset })}
-                        className={`text-[10px] px-2 py-1 rounded-lg font-bold border transition-colors ${
-                          deliveryConfig.expressFeeNaira === preset
-                            ? 'bg-amber-600 text-white border-amber-600'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        onClick={() => setDeliveryConfig({ ...deliveryConfig, outsideZoneFeeNaira: preset })}
+                        className={`text-xs px-2.5 py-1 rounded-xl font-bold border transition-colors ${
+                          deliveryConfig.outsideZoneFeeNaira === preset
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50'
                         }`}
                       >
                         ₦{preset.toLocaleString()}
@@ -2544,76 +2551,104 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* State-by-State Pricing Table */}
-              <div className="border border-slate-200 rounded-2xl overflow-hidden">
+              {/* Real-Time Checkout Preview */}
+              <div className="p-5 bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-3xl space-y-4 border border-slate-800">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2 text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                    <span>📱 Customer Checkout Live Preview</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Pricing Version: <span className="text-white font-bold">v{deliveryConfig.pricingVersion ?? 1}</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-white/10 text-xs">
+                  <div className="p-3 bg-white/5 rounded-2xl border border-white/10">
+                    <div className="text-slate-400 text-[11px]">Option A (Inside 13 Zones):</div>
+                    <div className="text-xs font-medium text-slate-300 mt-1">Hostel Port Pickup Only</div>
+                    <div className="text-base font-black text-emerald-400 mt-1">
+                      ₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-white/5 rounded-2xl border border-white/10">
+                    <div className="text-slate-400 text-[11px]">Option B (Outside 13 Zones):</div>
+                    <div className="text-xs font-medium text-slate-300 mt-1">Doorstep Courier Delivery</div>
+                    <div className="text-base font-black text-blue-400 mt-1">
+                      ₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-white/5 rounded-2xl border border-white/10">
+                    <div className="text-slate-400 text-[11px]">Last Updated By / At:</div>
+                    <div className="text-xs font-semibold text-white mt-1 truncate">
+                      {deliveryConfig.updatedBy || user?.email || 'Logistics Admin'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-1">
+                      {deliveryConfig.updatedAt ? new Date(deliveryConfig.updatedAt).toLocaleString() : 'System Default'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pricing Change History */}
+              <div className="border border-slate-200 rounded-3xl overflow-hidden bg-white">
                 <div className="p-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
                   <div>
-                    <h3 className="text-sm font-black text-slate-900">Ilesa & Osun State Destination Delivery Rates</h3>
-                    <p className="text-xs text-slate-500">Customers selecting these Ilesa and surrounding Osun State zones at checkout will be charged these specific logistics rates.</p>
+                    <h3 className="text-sm font-black text-slate-900">Pricing Version History</h3>
+                    <p className="text-xs text-slate-500">Audit trail of fee adjustments. Each update increments the version number for order traceability.</p>
                   </div>
-                  <span className="text-xs text-slate-400 font-semibold">{Object.keys(deliveryConfig.stateFeesNaira).length} Regions Configured</span>
+                  <span className="text-xs bg-slate-200 text-slate-700 px-2.5 py-1 rounded-full font-bold">
+                    {(deliveryConfig.pricingHistory?.length ?? 0) + 1} Recorded
+                  </span>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 p-5 bg-white">
-                  {Object.entries(deliveryConfig.stateFeesNaira).map(([stateName, feeNaira]) => (
-                    <div key={stateName} className="p-3.5 border border-slate-200 rounded-xl flex items-center justify-between gap-3 bg-slate-50/40">
-                      <div>
-                        <div className="font-extrabold text-xs text-slate-900">{stateName}</div>
-                        <div className="text-[10px] text-slate-400">{stateName === 'Default' ? 'Fallback for other states' : 'Regional doorstep delivery'}</div>
-                      </div>
-                      <div className="relative w-28">
-                        <span className="absolute left-2.5 top-2 text-slate-400 text-xs font-bold">₦</span>
-                        <input
-                          type="number"
-                          min={0}
-                          step={100}
-                          value={feeNaira}
-                          onChange={(e) => {
-                            setDeliveryConfig({
-                              ...deliveryConfig,
-                              stateFeesNaira: {
-                                ...deliveryConfig.stateFeesNaira,
-                                [stateName]: Number(e.target.value),
-                              },
-                            });
-                          }}
-                          className="w-full pl-6 pr-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-black text-slate-900 text-right focus:outline-none focus:ring-1 focus:ring-brand-500"
-                        />
-                      </div>
-                    </div>
-                  ))}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="bg-slate-50/70 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
+                        <th className="py-2.5 px-4">Version</th>
+                        <th className="py-2.5 px-4">Date & Time</th>
+                        <th className="py-2.5 px-4">Within-Zone Fee</th>
+                        <th className="py-2.5 px-4">Outside-Zone Fee</th>
+                        <th className="py-2.5 px-4">Updated By</th>
+                        <th className="py-2.5 px-4">Note</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {deliveryConfig.pricingHistory && deliveryConfig.pricingHistory.length > 0 ? (
+                        deliveryConfig.pricingHistory.slice().reverse().map((hist, idx) => (
+                          <tr key={idx} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="py-2.5 px-4 font-black text-indigo-700">v{hist.version}</td>
+                            <td className="py-2.5 px-4 text-slate-600">{new Date(hist.updatedAt).toLocaleString()}</td>
+                            <td className="py-2.5 px-4 font-bold text-emerald-700">₦{(hist.withinZoneFeeCents / 100).toLocaleString()}</td>
+                            <td className="py-2.5 px-4 font-bold text-blue-700">₦{(hist.outsideZoneFeeCents / 100).toLocaleString()}</td>
+                            <td className="py-2.5 px-4 text-slate-700 font-medium truncate max-w-[150px]">{hist.updatedBy}</td>
+                            <td className="py-2.5 px-4 text-slate-500 italic">{hist.note || 'Delivery fee update'}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr className="hover:bg-slate-50/60 transition-colors">
+                          <td className="py-2.5 px-4 font-black text-indigo-700">v1</td>
+                          <td className="py-2.5 px-4 text-slate-600">{deliveryConfig.updatedAt ? new Date(deliveryConfig.updatedAt).toLocaleString() : 'Baseline'}</td>
+                          <td className="py-2.5 px-4 font-bold text-emerald-700">₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()}</td>
+                          <td className="py-2.5 px-4 font-bold text-blue-700">₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()}</td>
+                          <td className="py-2.5 px-4 text-slate-700 font-medium">{deliveryConfig.updatedBy || 'Initial Configuration'}</td>
+                          <td className="py-2.5 px-4 text-slate-500 italic">Initial baseline pricing</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
-              {/* Real-Time Customer Checkout Preview Card */}
-              <div className="p-5 bg-gradient-to-br from-brand-900 to-slate-950 text-white rounded-2xl space-y-3">
-                <div className="flex items-center space-x-2 text-xs font-bold text-brand-300 uppercase tracking-wider">
-                  <span>📱 Customer Checkout Preview</span>
+              {/* Deactivated Legacy Fee Configuration (Notice & Historical View) */}
+              <div className="border border-amber-200 bg-amber-50/30 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center space-x-2">
+                  <span className="text-amber-700 text-sm">ℹ️</span>
+                  <h4 className="text-xs font-black text-amber-900 uppercase tracking-wide">
+                    Legacy Pricing Rates Deactivated for New Orders
+                  </h4>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-white/10 text-xs">
-                  <div>
-                    <div className="text-slate-400">Sample Order Under Threshold (₦45,000 in Ilesa Central):</div>
-                    <div className="text-sm font-bold text-white mt-1">
-                      Delivery: <span className="text-emerald-400 font-black">₦{Number(deliveryConfig.stateFeesNaira['Ilesa Central (Roundabout, Isokun, Imo)'] ?? deliveryConfig.standardFeeNaira).toLocaleString()}</span>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">Sample Bulk Order (₦120,000):</div>
-                    <div className="text-sm font-bold text-white mt-1">
-                      Delivery: {deliveryConfig.freeDeliveryThresholdNaira > 0 ? (
-                        <span className="text-emerald-400 font-black">FREE (Order &gt; ₦{deliveryConfig.freeDeliveryThresholdNaira.toLocaleString()})</span>
-                      ) : (
-                        <span className="text-white font-black">₦{Number(deliveryConfig.standardFeeNaira).toLocaleString()}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-slate-400">Last Updated By:</div>
-                    <div className="text-sm font-semibold text-brand-200 mt-1">
-                      {deliveryConfig.updatedBy || user?.email || 'Staff / Admin Portal'}
-                    </div>
-                  </div>
-                </div>
+                <p className="text-xs text-amber-800 leading-relaxed">
+                  Per the authoritative Affy Delivery Model, location-specific regional rates, bulk free-delivery thresholds, and express surcharges have been <strong>deactivated for all new customer checkouts</strong>. Only the flat Within-Zone (₦{deliveryConfig.withinZoneFeeNaira}) and Outside-Zone (₦{deliveryConfig.outsideZoneFeeNaira}) rates are applied at checkout. Historical configuration records are safely retained in Supabase for audit and reporting.
+                </p>
               </div>
 
               {/* Submit Buttons */}
@@ -2621,28 +2656,16 @@ export const AdminDashboardPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setDeliveryConfig({
-                      standardFeeNaira: 1500,
-                      freeDeliveryThresholdNaira: 50000,
-                      expressFeeNaira: 2500,
-                      stateFeesNaira: {
-                        'Ilesa Central (Roundabout, Isokun, Imo)': 1200,
-                        'Ilesa West (Breweries, Omi Aladiye, Ereja)': 1500,
-                        'Ilesa East (Grammar School, Bolorunduro, Irojo)': 1500,
-                        'Ijebu-Jesa / Oriade': 2000,
-                        'Ipetu-Ijesha': 2500,
-                        'Ibokun / Obokun': 2200,
-                        'Osogbo (State Capital)': 3000,
-                        'Ile-Ife (Campus & Town)': 3000,
-                        'Other Osun State Locations': 3500,
-                        Default: 1500,
-                      },
-                    });
-                    showToast('Reset to default Ilesa & Osun delivery fees. Click Save to apply.');
+                    setDeliveryConfig(prev => ({
+                      ...prev,
+                      withinZoneFeeNaira: 700,
+                      outsideZoneFeeNaira: 800,
+                    }));
+                    showToast('Reset to authoritative defaults (₦700 within-zone, ₦800 outside-zone). Click Save to apply.');
                   }}
                   className="px-5 py-3 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors"
                 >
-                  Reset Defaults
+                  Reset Authoritative Defaults (₦700 / ₦800)
                 </button>
                 <button
                   type="submit"
