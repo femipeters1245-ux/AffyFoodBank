@@ -21,13 +21,31 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
 });
 
 /**
+ * GET /api/v1/zones/:zoneId
+ * Public endpoint returning details of a single active approved coverage zone.
+ * Rejects invalid or deactivated zone IDs with 400 Bad Request.
+ */
+router.get('/:zoneId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { zoneId } = req.params;
+    const zone = await coverageZoneService.validateActiveZone(zoneId);
+    res.json({ status: 'success', data: zone });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * GET /api/v1/zones/:zoneId/operators
  * Public endpoint returning approved and active ADP delivery ports for checkout.
  * Privacy-compliant: NEVER returns bank details, matric numbers, or private documents.
+ * Rejects invalid or deactivated zone IDs with 400 Bad Request.
  */
 router.get('/:zoneId/operators', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { zoneId } = req.params;
+    await coverageZoneService.validateActiveZone(zoneId);
+
     let operators: any[] = [];
     try {
       const prismaClient = (await import('../prisma/client')).default;

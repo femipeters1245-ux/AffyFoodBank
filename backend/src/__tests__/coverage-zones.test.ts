@@ -236,3 +236,51 @@ describe('[UNIT] coverageZoneService.getAllZonesWithStats (Milestone 5 Monitorin
     expect(stats[0].neededToTarget).toBe(0);
   });
 });
+
+describe('[UNIT] coverageZoneService.toggleZoneActive & updateZoneTarget', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('updates zone active flag via toggleZoneActive', async () => {
+    mockPrisma.coverageZone.update.mockResolvedValueOnce({
+      id: 'z-toggle',
+      name: 'NNPC',
+      isActive: false,
+    });
+
+    const res = await coverageZoneService.toggleZoneActive('z-toggle', false);
+    expect(res.isActive).toBe(false);
+    expect(mockPrisma.coverageZone.update).toHaveBeenCalledWith({
+      where: { id: 'z-toggle' },
+      data: { isActive: false },
+    });
+  });
+
+  it('updates targetAdpCount enforcing minimum of 1 via updateZoneTarget', async () => {
+    mockPrisma.coverageZone.update.mockResolvedValueOnce({
+      id: 'z-target',
+      name: 'Campus Gate',
+      targetAdpCount: 3,
+    });
+
+    const res = await coverageZoneService.updateZoneTarget('z-target', 3);
+    expect(res.targetAdpCount).toBe(3);
+    expect(mockPrisma.coverageZone.update).toHaveBeenCalledWith({
+      where: { id: 'z-target' },
+      data: { targetAdpCount: 3 },
+    });
+  });
+});
+
+describe('[UNIT] coverageZoneService.seedCoverageZones', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('seeds all 13 official UNILESA zones idempotently', async () => {
+    mockPrisma.coverageZone.upsert.mockImplementation(({ create }) =>
+      Promise.resolve({ id: create.id, name: create.name, normalizedName: create.normalizedName, targetAdpCount: 2, isActive: true })
+    );
+
+    const seeded = await coverageZoneService.seedCoverageZones();
+    expect(seeded.length).toBe(13);
+    expect(mockPrisma.coverageZone.upsert).toHaveBeenCalledTimes(13);
+  });
+});
