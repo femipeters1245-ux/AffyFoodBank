@@ -606,6 +606,50 @@ describe('ADP Operator & Financial Encryption Suite', () => {
         }),
       });
     });
+
+    it('should permanently block an operator with mandatory reason and log in history', async () => {
+      (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue({
+        ...mockApp,
+        status: 'APPROVED',
+        isActive: true,
+      });
+
+      await adpOperatorService.blockOperator({
+        operatorId: 'op-1',
+        officerUserId: 'admin-officer-9',
+        reason: 'Violated terms of service and missed package drops',
+      });
+
+      expect(prisma.adpOperator.update).toHaveBeenCalledWith({
+        where: { id: 'op-1' },
+        data: expect.objectContaining({
+          status: 'BLOCKED',
+          isActive: false,
+          rejectionReason: 'Violated terms of service and missed package drops',
+        }),
+      });
+    });
+
+    it('should update overall status to REJECTED if any individual track is rejected', async () => {
+      (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue(mockApp);
+
+      await adpOperatorService.verifyTrack({
+        operatorId: 'op-1',
+        track: 'HOSTEL',
+        status: 'REJECTED',
+        notes: 'Hostel is located outside official coverage boundary',
+        officerUserId: 'admin-officer-9',
+      });
+
+      expect(prisma.adpOperator.update).toHaveBeenCalledWith({
+        where: { id: 'op-1' },
+        data: expect.objectContaining({
+          hostelVerificationStatus: 'REJECTED',
+          status: 'REJECTED',
+          rejectionReason: expect.stringContaining('outside official coverage'),
+        }),
+      });
+    });
   });
 
   describe('5. Milestone 6: Bank Name Enquiry, Sensitive Data Protection & Audit Trail', () => {
