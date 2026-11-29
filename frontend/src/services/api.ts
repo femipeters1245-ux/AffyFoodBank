@@ -582,8 +582,8 @@ export const adpApi = {
     const res = await apiClient.post('/adp/my/bank/change-request', payload);
     return res.data;
   },
-  confirmCollection: async (orderId: string) => {
-    const res = await apiClient.patch(`/adp/my/orders/${orderId}/confirm-collection`);
+  confirmCollection: async (orderId: string, verificationCode?: string) => {
+    const res = await apiClient.patch(`/adp/my/orders/${orderId}/confirm-collection`, { verificationCode });
     return res.data;
   },
 };

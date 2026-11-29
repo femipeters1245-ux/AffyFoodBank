@@ -25,6 +25,10 @@ export const AdpDashboardPage: React.FC = () => {
 
   // Action states
   const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [activePickupOrder, setActivePickupOrder] = useState<any | null>(null);
+  const [collectionCodeInput, setCollectionCodeInput] = useState('');
+  const [collectionCodeError, setCollectionCodeError] = useState<string | null>(null);
+  const [verifyingCollection, setVerifyingCollection] = useState(false);
 
   const fetchDashboard = async () => {
     if (!isAuthenticated) return;
@@ -110,6 +114,35 @@ export const AdpDashboardPage: React.FC = () => {
       setBankVerifyError(err.response?.data?.message || err.message || 'Failed to update bank details');
     } finally {
       setSubmittingBankChange(false);
+    }
+  };
+
+  const handleOpenPickupModal = (order: any) => {
+    setActivePickupOrder(order);
+    setCollectionCodeInput('');
+    setCollectionCodeError(null);
+  };
+
+  const handleConfirmPickupWithCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePickupOrder) return;
+    const cleanCode = collectionCodeInput.trim();
+    if (cleanCode.length !== 6 || !/^\d{6}$/.test(cleanCode)) {
+      setCollectionCodeError('Please enter a valid 6-digit collection verification code.');
+      return;
+    }
+    try {
+      setVerifyingCollection(true);
+      setCollectionCodeError(null);
+      await adpApi.confirmCollection(activePickupOrder.id, cleanCode);
+      setActivePickupOrder(null);
+      await fetchDashboard();
+    } catch (err: any) {
+      setCollectionCodeError(
+        err.response?.data?.message || err.message || 'Verification failed. Please double-check the 6-digit code.'
+      );
+    } finally {
+      setVerifyingCollection(false);
     }
   };
 
@@ -315,11 +348,11 @@ export const AdpDashboardPage: React.FC = () => {
                       <div>
                         <button
                           type="button"
-                          onClick={() => handleConfirmCollection(order.id)}
-                          disabled={confirmingOrderId === order.id}
-                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
+                          onClick={() => handleOpenPickupModal(order)}
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition shadow-2xs flex items-center gap-1.5"
                         >
-                          {confirmingOrderId === order.id ? 'Confirming...' : '✓ Confirm Pickup'}
+                          <span>🔑</span>
+                          <span>Verify &amp; Confirm Pickup</span>
                         </button>
                       </div>
                     )}
@@ -524,6 +557,90 @@ export const AdpDashboardPage: React.FC = () => {
                   className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl"
                 >
                   {submittingBankChange ? 'Submitting...' : 'Submit Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 6-Digit Collection Verification Code Modal */}
+      {activePickupOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl border border-slate-200 space-y-5 animate-scaleUp">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-xl font-bold">
+                  🔑
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">Confirm Order Collection</h3>
+                  <p className="text-xs text-slate-500 font-mono">{activePickupOrder.reference}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePickupOrder(null)}
+                className="text-slate-400 hover:text-slate-600 text-xl font-bold p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 text-xs space-y-1">
+              <div className="text-slate-500">Student Recipient:</div>
+              <div className="font-extrabold text-slate-900 text-sm">
+                {activePickupOrder.customerName || 'Student'} ({activePickupOrder.customerPhone || 'N/A'})
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Amount: ₦{((activePickupOrder.totalAmountCents || 0) / 100).toLocaleString()}
+              </div>
+            </div>
+
+            <form onSubmit={handleConfirmPickupWithCode} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
+                  Enter 6-Digit Verification Code *
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={collectionCodeInput}
+                  onChange={(e) => {
+                    setCollectionCodeInput(e.target.value.replace(/\D/g, ''));
+                    setCollectionCodeError(null);
+                  }}
+                  placeholder="• • • • • •"
+                  autoFocus
+                  required
+                  className="w-full h-14 text-center tracking-[0.5em] font-mono text-2xl font-black bg-slate-50 border-2 border-slate-300 rounded-2xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                />
+                <p className="text-[11px] text-slate-500 mt-2 text-center">
+                  Ask the student recipient to show the 6-digit collection code on their tracking screen.
+                </p>
+              </div>
+
+              {collectionCodeError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-semibold flex items-center gap-2">
+                  <span>⚠️</span>
+                  <span>{collectionCodeError}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setActivePickupOrder(null)}
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={verifyingCollection || collectionCodeInput.length !== 6}
+                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-1.5"
+                >
+                  {verifyingCollection ? 'Verifying Code...' : '✓ Confirm & Deliver'}
                 </button>
               </div>
             </form>

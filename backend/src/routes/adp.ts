@@ -185,7 +185,8 @@ adpRouter.patch('/my/orders/:orderId/confirm-collection', authenticate, async (r
       throw new UnauthorizedError('Authentication required');
     }
 
-    const result = await adpOperatorService.confirmOrderCollection(userId, req.params.orderId);
+    const { verificationCode } = req.body;
+    const result = await adpOperatorService.confirmOrderCollection(userId, req.params.orderId, verificationCode);
     return res.json(result);
   } catch (err) {
     next(err);

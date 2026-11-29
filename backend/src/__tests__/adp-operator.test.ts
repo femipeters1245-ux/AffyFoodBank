@@ -29,6 +29,13 @@ jest.mock('../prisma/client', () => ({
   user: {
     update: jest.fn(),
   },
+  order: {
+    findUnique: jest.fn(),
+    update: jest.fn(),
+  },
+  delivery: {
+    updateMany: jest.fn(),
+  },
 }));
 
 jest.mock('../services/supabase-admin.service', () => ({
@@ -888,6 +895,90 @@ describe('ADP Operator & Financial Encryption Suite', () => {
             newStatus: 'APPROVED',
           }),
         });
+      });
+    });
+  });
+
+  describe('6. Milestone 9: Operator Dashboard & 6-Digit Collection Code Verification', () => {
+    const mockOperator = {
+      id: 'op-collection-1',
+      userId: 'op-user-1',
+      status: 'APPROVED',
+      isActive: true,
+    };
+
+    const mockOrderWithCode = {
+      id: 'ord-col-1',
+      adpOperatorId: 'op-collection-1',
+      status: 'PROCESSING',
+      adpSnapshot: {
+        deliveryCategory: 'WITHIN_ZONE',
+        collectionVerificationCode: '849201',
+      },
+    };
+
+    it('should reject collection confirmation if verification code is missing or incorrect', async () => {
+      (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(mockOperator);
+      (prisma.order.findUnique as jest.Mock).mockResolvedValue(mockOrderWithCode);
+
+      // Missing code
+      await expect(
+        adpOperatorService.confirmOrderCollection('op-user-1', 'ord-col-1')
+      ).rejects.toThrow(/Invalid collection verification code/i);
+
+      // Wrong code
+      await expect(
+        adpOperatorService.confirmOrderCollection('op-user-1', 'ord-col-1', '123456')
+      ).rejects.toThrow(/Invalid collection verification code/i);
+    });
+
+    it('should reject collection confirmation if order is not assigned to this operator', async () => {
+      (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(mockOperator);
+      (prisma.order.findUnique as jest.Mock).mockResolvedValue({
+        ...mockOrderWithCode,
+        adpOperatorId: 'other-operator-99',
+      });
+
+      await expect(
+        adpOperatorService.confirmOrderCollection('op-user-1', 'ord-col-1', '849201')
+      ).rejects.toThrow(/not assigned to your delivery port/i);
+    });
+
+    it('should reject collection confirmation if order was already DELIVERED', async () => {
+      (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(mockOperator);
+      (prisma.order.findUnique as jest.Mock).mockResolvedValue({
+        ...mockOrderWithCode,
+        status: 'DELIVERED',
+      });
+
+      await expect(
+        adpOperatorService.confirmOrderCollection('op-user-1', 'ord-col-1', '849201')
+      ).rejects.toThrow(/already been marked as collected/i);
+    });
+
+    it('should successfully confirm collection when 6-digit code matches and trigger earnings', async () => {
+      (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(mockOperator);
+      (prisma.order.findUnique as jest.Mock).mockResolvedValue(mockOrderWithCode);
+      (prisma.order.update as jest.Mock).mockResolvedValue({ ...mockOrderWithCode, status: 'DELIVERED' });
+      (prisma.delivery.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+
+      const result = await adpOperatorService.confirmOrderCollection('op-user-1', 'ord-col-1', '849201');
+
+      expect(result.status).toBe('success');
+      expect(result.orderId).toBe('ord-col-1');
+
+      expect(prisma.order.update).toHaveBeenCalledWith({
+        where: { id: 'ord-col-1' },
+        data: expect.objectContaining({
+          status: 'DELIVERED',
+        }),
+      });
+
+      expect(prisma.delivery.updateMany).toHaveBeenCalledWith({
+        where: { orderId: 'ord-col-1' },
+        data: expect.objectContaining({
+          status: 'DELIVERED',
+        }),
       });
     });
   });

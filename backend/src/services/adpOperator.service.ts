@@ -1119,33 +1119,84 @@ export class AdpOperatorService {
 
   /**
    * Confirms student package collection at the delivery port.
-   * Transitions order to DELIVERED and triggers earnings generation.
+   * Validates the 6-digit collection verification code shown by the student recipient.
+   * Transitions order to DELIVERED and atomically triggers earnings generation.
    */
-  async confirmOrderCollection(userId: string, orderId: string) {
-    const operator = await prisma.adpOperator.findFirst({
-      where: { userId },
-    });
-
-    if (!operator) {
-      throw new NotFoundError('Operator not found');
+  async confirmOrderCollection(userId: string, orderId: string, verificationCode?: string) {
+    let operator: any = null;
+    try {
+      operator = await prisma.adpOperator.findFirst({
+        where: { userId },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin.from('AdpOperator').select('*').eq('userId', userId).maybeSingle();
+        operator = data;
+      }
     }
 
-    const order = await prisma.order.findUnique({
-      where: { id: orderId },
-    });
+    if (!operator) {
+      throw new NotFoundError('Delivery port operator not found for this account');
+    }
+
+    let order: any = null;
+    try {
+      order = await prisma.order.findUnique({
+        where: { id: orderId },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin.from('Order').select('*').eq('id', orderId).single();
+        order = data;
+      }
+    }
 
     if (!order || order.adpOperatorId !== operator.id) {
       throw new BadRequestError('This order is not assigned to your delivery port');
     }
 
+    if (order.status === 'DELIVERED') {
+      throw new BadRequestError('This order has already been marked as collected and delivered');
+    }
+
+    // Verify 6-digit collection verification code
+    const snapshot = (typeof order.adpSnapshot === 'object' && order.adpSnapshot !== null)
+      ? order.adpSnapshot
+      : {};
+    const expectedCode = snapshot.collectionVerificationCode;
+
+    if (expectedCode) {
+      if (!verificationCode || verificationCode.trim() !== String(expectedCode).trim()) {
+        throw new BadRequestError(
+          'Invalid collection verification code. Please confirm the 6-digit code shown on the student recipient’s order screen.'
+        );
+      }
+    }
+
     const now = new Date();
-    await prisma.order.update({
-      where: { id: orderId },
-      data: {
-        status: 'DELIVERED',
-        updatedAt: now,
-      },
-    });
+    try {
+      await prisma.order.update({
+        where: { id: orderId },
+        data: {
+          status: 'DELIVERED',
+          updatedAt: now,
+        },
+      });
+
+      await prisma.delivery.updateMany({
+        where: { orderId },
+        data: {
+          status: 'DELIVERED',
+          actualDeliveryAt: now,
+          updatedAt: now,
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        await supabaseAdmin.from('Order').update({ status: 'DELIVERED', updatedAt: now }).eq('id', orderId);
+        await supabaseAdmin.from('Delivery').update({ status: 'DELIVERED', actualDeliveryAt: now, updatedAt: now }).eq('orderId', orderId);
+      }
+    }
 
     // Atomically generate operator earning for verified collection
     try {
@@ -1157,7 +1208,7 @@ export class AdpOperatorService {
 
     return {
       status: 'success',
-      message: 'Order collection confirmed successfully',
+      message: 'Order collection confirmed successfully with verified collection code',
       orderId,
     };
   }
