@@ -61,6 +61,8 @@ router.get('/:zoneId/operators', async (req: Request, res: Response, next: NextF
           hostelAddress: true,
           closestLandmark: true,
           coverageZoneId: true,
+          fullName: true,
+          phone: true,
         },
       });
     } catch {
@@ -68,7 +70,7 @@ router.get('/:zoneId/operators', async (req: Request, res: Response, next: NextF
       if (supabaseAdmin) {
         const { data } = await supabaseAdmin
           .from('AdpOperator')
-          .select('id, hostelName, hostelAddress, closestLandmark, coverageZoneId')
+          .select('id, hostelName, hostelAddress, closestLandmark, coverageZoneId, fullName, phone')
           .eq('coverageZoneId', zoneId)
           .eq('status', 'APPROVED')
           .eq('isActive', true);
@@ -76,10 +78,21 @@ router.get('/:zoneId/operators', async (req: Request, res: Response, next: NextF
       }
     }
 
+    const safeOperators = operators.map((op: any) => ({
+      id: op.id,
+      hostelName: op.hostelName,
+      hostelAddress: op.hostelAddress,
+      closestLandmark: op.closestLandmark,
+      coverageZoneId: op.coverageZoneId,
+      operatorFirstName: op.fullName ? op.fullName.trim().split(' ')[0] : 'Port Operator',
+      contactPhone: op.phone || '',
+      operatingHours: '8:00 AM – 7:00 PM (Daily)',
+    }));
+
     res.json({
       status: 'success',
-      count: operators.length,
-      data: operators,
+      count: safeOperators.length,
+      data: safeOperators,
     });
   } catch (err) {
     next(err);

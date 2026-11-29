@@ -24,12 +24,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
   const [email, setEmail] = useState(user?.email ?? '');
   const [phone, setPhone] = useState('080');
   const [address, setAddress] = useState('');
-  const [state, setState] = useState('Ilesa Central (Roundabout, Isokun, Imo)');
-  const [isExpressDelivery, setIsExpressDelivery] = useState(false);
+  const [landmark, setLandmark] = useState('');
+  const [city, setCity] = useState('');
+  const [outsideState, setOutsideState] = useState('Osun State');
   const [deliveryNotes, setDeliveryNotes] = useState('');
 
-  // Delivery mode: Doorstep or Affy's Delivery Port (Hostel Port)
-  const [deliveryMode, setDeliveryMode] = useState<'DOORSTEP' | 'ADP_HOSTEL'>('DOORSTEP');
+  // Authoritative Delivery Model: Category A (Inside 13 zones) vs Category B (Outside zones)
+  const [deliveryCategory, setDeliveryCategory] = useState<'WITHIN_ZONE' | 'OUTSIDE_ZONE'>('WITHIN_ZONE');
   const [coverageZones, setCoverageZones] = useState<any[]>([]);
   const [selectedZoneId, setSelectedZoneId] = useState<string>('');
   const [zoneOperators, setZoneOperators] = useState<any[]>([]);
@@ -161,35 +162,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
 
   if (!isOpen) return null;
 
-  // Delivery cost calculation (Affy food collective standard delivery set by Admin/Staff)
-  const calculateDeliveryFee = () => {
-    const threshold = Number(deliveryConfig?.freeDeliveryThresholdCents ?? 5000000);
-    let baseFee = 0;
-    let isFreeDelivery = false;
-
-    if (threshold > 0 && totalAmountCents >= threshold) {
-      baseFee = 0;
-      isFreeDelivery = true;
-    } else {
-      const stateFee = deliveryConfig?.stateFees?.[state];
-      if (typeof stateFee === 'number' && stateFee >= 0) {
-        baseFee = stateFee;
-      } else {
-        baseFee = Number(deliveryConfig?.stateFees?.Default ?? deliveryConfig?.standardFeeCents ?? 150000);
-      }
-    }
-
-    const expressFee = isExpressDelivery ? Number(deliveryConfig?.expressFeeCents ?? 250000) : 0;
-    const totalDelivery = baseFee + expressFee;
-    return {
-      totalDeliveryFeeCents: totalDelivery,
-      baseDeliveryFeeCents: baseFee,
-      expressFeeCents: expressFee,
-      isFree: isFreeDelivery,
-    };
-  };
-
-  const { totalDeliveryFeeCents, baseDeliveryFeeCents, expressFeeCents, isFree } = calculateDeliveryFee();
+  // Authoritative delivery fee calculation:
+  // Inside 13 zones: ₦700 (withinZoneFeeCents), ADP Hostel Pickup only
+  // Outside zones: ₦800 (outsideZoneFeeCents), Doorstep Courier Delivery only
+  const withinZoneFeeCents = Number(deliveryConfig?.withinZoneFeeCents ?? 70000);
+  const outsideZoneFeeCents = Number(deliveryConfig?.outsideZoneFeeCents ?? 80000);
+  const totalDeliveryFeeCents = deliveryCategory === 'WITHIN_ZONE' ? withinZoneFeeCents : outsideZoneFeeCents;
   const grandTotalCents = totalAmountCents + totalDeliveryFeeCents;
 
   const handleStartPayment = async (e: React.FormEvent) => {
@@ -199,27 +177,41 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
       return;
     }
 
-    if (deliveryMode === 'DOORSTEP' && !address) {
-      alert('Please enter your doorstep delivery street address.');
-      return;
+    if (deliveryCategory === 'OUTSIDE_ZONE') {
+      if (!address || !landmark || !city) {
+        alert('Please enter your full doorstep delivery address, landmark, and town/city.');
+        return;
+      }
     }
 
-    if (deliveryMode === 'ADP_HOSTEL' && !selectedOperatorId) {
-      alert('Please select an active Affy Delivery Port (Hostel Port) for your package pickup.');
-      return;
+    if (deliveryCategory === 'WITHIN_ZONE') {
+      if (!selectedZoneId) {
+        alert('Please choose one of the 13 UNILESA coverage zones.');
+        return;
+      }
+      if (!selectedOperatorId || zoneOperators.length === 0) {
+        const zone = coverageZones.find((z) => z.id === selectedZoneId);
+        alert(`There are currently no active delivery ports in ${zone?.name || 'this zone'}. Please select an adjacent zone or check back soon.`);
+        return;
+      }
     }
 
     const selectedZone = coverageZones.find((z) => z.id === selectedZoneId);
     const selectedOperator = zoneOperators.find((o) => o.id === selectedOperatorId);
+
     const effectiveAddress =
-      deliveryMode === 'ADP_HOSTEL' && selectedOperator
+      deliveryCategory === 'WITHIN_ZONE' && selectedOperator
         ? `Affy Delivery Port: ${selectedOperator.hostelName}${selectedOperator.hostelAddress ? ` (${selectedOperator.hostelAddress})` : ''}, Landmark: ${selectedOperator.closestLandmark || 'Campus Environs'}`
-        : `${address}, ${state}`;
+        : `${address}, Landmark: ${landmark}, City: ${city}, State: ${outsideState}`;
+
     const effectiveLocation =
-      deliveryMode === 'ADP_HOSTEL' && selectedZone ? selectedZone.name : state;
-    const adpPayloadId = deliveryMode === 'ADP_HOSTEL' ? selectedOperatorId : undefined;
+      deliveryCategory === 'WITHIN_ZONE' && selectedZone
+        ? selectedZone.name
+        : `${city}, ${outsideState}`;
+
+    const adpPayloadId = deliveryCategory === 'WITHIN_ZONE' ? selectedOperatorId : undefined;
     const adpSummaryInfo =
-      deliveryMode === 'ADP_HOSTEL' && selectedOperator
+      deliveryCategory === 'WITHIN_ZONE' && selectedOperator
         ? {
             hostelName: selectedOperator.hostelName,
             zoneName: selectedZone?.name || 'UNILESA Zone',
@@ -238,15 +230,16 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
         phone,
         address: effectiveAddress,
         location: effectiveLocation,
-          isExpress: isExpressDelivery,
-          adpOperatorId: adpPayloadId,
-          items: items.map((i: any) => ({
-            productId: i.product?.id || i.id,
-            name: i.product?.name || i.name,
-            quantity: i.quantity,
-            priceCents: i.product?.priceCents || i.priceCents,
-          })),
-        });
+        deliveryCategory,
+        zoneId: deliveryCategory === 'WITHIN_ZONE' ? selectedZoneId : undefined,
+        adpOperatorId: adpPayloadId,
+        items: items.map((i: any) => ({
+          productId: i.product?.id || i.id,
+          name: i.product?.name || i.name,
+          quantity: i.quantity,
+          priceCents: i.product?.priceCents || i.priceCents,
+        })),
+      });
 
         const activeOrderRef = orderRes?.orderReference || `TP_ORD_${Date.now()}`;
         setCreatedOrderRef(activeOrderRef);
@@ -487,44 +480,76 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
               </div>
 
               {/* Delivery Contact Details */}
-              <div className="space-y-3">
+              <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    1. Delivery Destination
+                    1. Choose Delivery Category
                   </h4>
                   <span className="text-[11px] text-brand-700 font-semibold">
-                    Campus & Ilesa Network
+                    Two Distinct Service Options
                   </span>
                 </div>
 
-                {/* Delivery Mode Toggle */}
-                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-2xl border border-slate-200/80">
-                  <button
-                    type="button"
-                    onClick={() => setDeliveryMode('DOORSTEP')}
-                    className={`py-2 px-3 text-xs font-extrabold rounded-xl transition-all flex items-center justify-center space-x-1.5 ${
-                      deliveryMode === 'DOORSTEP'
-                        ? 'bg-white text-brand-900 shadow-sm border border-slate-200'
-                        : 'text-slate-600 hover:text-slate-900'
+                {/* The Two Delivery Categories (Milestone 3) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Category A: Inside UNILESA Delivery Zones */}
+                  <div
+                    onClick={() => setDeliveryCategory('WITHIN_ZONE')}
+                    className={`cursor-pointer p-4 rounded-2xl border-2 transition-all relative ${
+                      deliveryCategory === 'WITHIN_ZONE'
+                        ? 'bg-emerald-50/50 border-emerald-600 shadow-sm ring-1 ring-emerald-500/30'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <span>🚚</span>
-                    <span>Doorstep Delivery</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeliveryMode('ADP_HOSTEL')}
-                    className={`py-2 px-3 text-xs font-extrabold rounded-xl transition-all flex items-center justify-center space-x-1.5 ${
-                      deliveryMode === 'ADP_HOSTEL'
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                    <div className="flex items-start justify-between">
+                      <div className="flex items-center space-x-2">
+                        <span className="text-xl">📍</span>
+                        <div>
+                          <div className="text-xs font-black text-slate-900">Inside UNILESA Delivery Zones</div>
+                          <span className="inline-block text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full mt-0.5">
+                            ADP Hostel Pickup Only
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-sm font-black text-emerald-700">
+                        ₦{(withinZoneFeeCents / 100).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                      Choose from our 13 UNILESA zones and collect your package at an approved student hostel port. (No doorstep delivery inside zones).
+                    </p>
+                  </div>
+
+                  {/* Category B: Outside These Delivery Zones */}
+                  <div
+                    onClick={() => setDeliveryCategory('OUTSIDE_ZONE')}
+                    className={`cursor-pointer p-4 rounded-2xl border-2 transition-all relative ${
+                      deliveryCategory === 'OUTSIDE_ZONE'
+                        ? 'bg-blue-50/50 border-blue-600 shadow-sm ring-1 ring-blue-500/30'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <span>📍</span>
-                    <span>Affy Delivery Port (Hostel)</span>
-                  </button>
+                    <div className="flex items-start justify-between">
+                      <div className="flex items-center space-x-2">
+                        <span className="text-xl">🚚</span>
+                        <div>
+                          <div className="text-xs font-black text-slate-900">Outside These Delivery Zones</div>
+                          <span className="inline-block text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full mt-0.5">
+                            Doorstep Delivery Only
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-sm font-black text-blue-700">
+                        ₦{(outsideZoneFeeCents / 100).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-2 leading-relaxed">
+                      Enter your full real address for doorstep courier delivery outside our 13 coverage zones. (No ADP pickup option).
+                    </p>
+                  </div>
                 </div>
 
+                {/* Recipient Basic Contact */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -542,7 +567,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Phone Number (for notifications) *
+                      Phone Number (for collection / courier) *
                     </label>
                     <input
                       type="tel"
@@ -555,46 +580,18 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                   </div>
                 </div>
 
-                {deliveryMode === 'DOORSTEP' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Street Address / Estate *
-                      </label>
-                      <input
-                        type="text"
-                        required={deliveryMode === 'DOORSTEP'}
-                        value={address}
-                        onChange={(e) => setAddress(e.target.value)}
-                        placeholder="e.g. No 12, Ereja Square / Imo Road, Ilesa, Osun State"
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                      />
+                {/* Category A: Inside UNILESA Coverage Zones */}
+                {deliveryCategory === 'WITHIN_ZONE' && (
+                  <div className="space-y-3 bg-emerald-50/50 p-4 rounded-2xl border border-emerald-200">
+                    <div className="flex items-center space-x-2 text-xs font-bold text-emerald-950">
+                      <span>🏢</span>
+                      <span>Select Your UNILESA Coverage Zone &amp; Hostel Port</span>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Delivery Location (Ilesa & Osun State) *
-                      </label>
-                      <select
-                        value={state}
-                        onChange={(e) => setState(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-                      >
-                        {Object.keys(deliveryConfig?.stateFees || {}).filter((k: string) => k !== 'Default').map((zone: string) => (
-                          <option key={zone} value={zone}>
-                            {zone} {typeof deliveryConfig.stateFees[zone] === 'number' ? `— ₦${(deliveryConfig.stateFees[zone] / 100).toLocaleString()}` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ) : (
-                  /* ADP HOSTEL PICKUP SELECTION */
-                  <div className="space-y-3 bg-emerald-50/50 p-3.5 rounded-2xl border border-emerald-200">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-emerald-950 mb-1">
-                          1. Select Coverage Zone (UNILESA) *
+                          1. Coverage Zone (13 Zones) *
                         </label>
                         <select
                           value={selectedZoneId}
@@ -604,7 +601,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                           <option value="">-- Choose Coverage Zone --</option>
                           {coverageZones.map((z: any) => (
                             <option key={z.id} value={z.id}>
-                              {z.name} ({z.code})
+                              {z.name}
                             </option>
                           ))}
                         </select>
@@ -612,15 +609,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
 
                       <div>
                         <label className="block text-xs font-bold text-emerald-950 mb-1">
-                          2. Choose Pickup Hostel Port *
+                          2. Approved ADP Hostel Port *
                         </label>
                         {loadingOperators ? (
                           <div className="p-2.5 bg-white border border-emerald-200 rounded-xl text-xs text-slate-500 animate-pulse">
-                            Loading ports...
+                            Loading ports in zone...
                           </div>
                         ) : zoneOperators.length === 0 ? (
-                          <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
-                            No approved ADP ports in this zone yet. Choose another zone or Doorstep Delivery.
+                          <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 font-medium">
+                            There are currently no active delivery ports in {coverageZones.find((z) => z.id === selectedZoneId)?.name || 'this zone'}. Please select an adjacent zone or check back soon.
                           </div>
                         ) : (
                           <select
@@ -631,7 +628,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                             <option value="">-- Choose Hostel Port --</option>
                             {zoneOperators.map((op: any) => (
                               <option key={op.id} value={op.id}>
-                                🏢 {op.hostelName} {op.closestLandmark ? `(${op.closestLandmark})` : ''}
+                                🏢 {op.hostelName} — {op.hostelAddress || 'Hostel'} (Operator: {op.operatorFirstName || 'Port Operator'}, {op.contactPhone || 'Available'})
                               </option>
                             ))}
                           </select>
@@ -639,62 +636,137 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                       </div>
                     </div>
 
+                    {/* Selected Port Details Card */}
                     {selectedOperatorId && (
                       (() => {
                         const op = zoneOperators.find((o: any) => o.id === selectedOperatorId);
                         if (!op) return null;
                         return (
-                          <div className="p-3 bg-white rounded-xl border border-emerald-200 text-xs space-y-1">
+                          <div className="p-3.5 bg-white rounded-xl border border-emerald-300 text-xs space-y-1.5 shadow-2xs">
                             <div className="flex items-center justify-between">
-                              <span className="font-extrabold text-emerald-900 flex items-center space-x-1">
-                                <span>📍 Assigned Port:</span>
+                              <span className="font-extrabold text-emerald-900 flex items-center space-x-1.5">
+                                <span>📍 Assigned Collection Port:</span>
                                 <span>{op.hostelName}</span>
                               </span>
                               <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-md">
                                 Verified Port
                               </span>
                             </div>
-                            <div className="text-slate-600 text-[11px]">
-                              <span>Address: {op.hostelAddress || 'Hostel Compound'}</span>
-                              {op.closestLandmark && (
-                                <span className="block text-slate-500">Landmark: {op.closestLandmark}</span>
-                              )}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-100">
+                              <div>
+                                <span className="font-semibold text-slate-700">Collection Address: </span>
+                                <span>{op.hostelAddress || 'Hostel Compound'}</span>
+                                {op.closestLandmark && (
+                                  <span className="block text-slate-500 mt-0.5">Landmark: {op.closestLandmark}</span>
+                                )}
+                              </div>
+                              <div>
+                                <div><span className="font-semibold text-slate-700">Operator First Name: </span>{op.operatorFirstName || 'Port Operator'}</div>
+                                <div><span className="font-semibold text-slate-700">Operating Hours: </span>{op.operatingHours || '8:00 AM – 7:00 PM (Daily)'}</div>
+                                {op.contactPhone && (
+                                  <div><span className="font-semibold text-slate-700">Contact Phone: </span>{op.contactPhone}</div>
+                                )}
+                              </div>
                             </div>
                           </div>
                         );
                       })()
                     )}
+
+                    <p className="text-[11px] text-emerald-800 italic">
+                      ℹ️ Note: Inside coverage zones, all deliveries are for pickup at your chosen ADP hostel. Doorstep delivery is not offered inside UNILESA zones.
+                    </p>
+                  </div>
+                )}
+
+                {/* Category B: Outside UNILESA Coverage Zones (Doorstep Delivery Only) */}
+                {deliveryCategory === 'OUTSIDE_ZONE' && (
+                  <div className="space-y-3 bg-blue-50/50 p-4 rounded-2xl border border-blue-200">
+                    <div className="flex items-center space-x-2 text-xs font-bold text-blue-950">
+                      <span>🚚</span>
+                      <span>Doorstep Delivery Address Details</span>
+                    </div>
+                    <p className="text-xs text-blue-800">
+                      Doorstep delivery is available outside our 13 coverage zones. Please enter your complete address below.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Street Address / House Number *
+                        </label>
+                        <input
+                          type="text"
+                          required={deliveryCategory === 'OUTSIDE_ZONE'}
+                          value={address}
+                          onChange={(e) => setAddress(e.target.value)}
+                          placeholder="e.g. No 14, Olusegun Obasanjo Way, Near Central Mosque"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Landmark / Area Description *
+                        </label>
+                        <input
+                          type="text"
+                          required={deliveryCategory === 'OUTSIDE_ZONE'}
+                          value={landmark}
+                          onChange={(e) => setLandmark(e.target.value)}
+                          placeholder="e.g. Opposite First Bank, Near Roundabout"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Town / City *
+                        </label>
+                        <input
+                          type="text"
+                          required={deliveryCategory === 'OUTSIDE_ZONE'}
+                          value={city}
+                          onChange={(e) => setCity(e.target.value)}
+                          placeholder="e.g. Osogbo, Ile-Ife, Erin-Ijesha, Ede"
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          State *
+                        </label>
+                        <select
+                          value={outsideState}
+                          onChange={(e) => setOutsideState(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="Osun State">Osun State</option>
+                          <option value="Oyo State">Oyo State</option>
+                          <option value="Ekiti State">Ekiti State</option>
+                          <option value="Ondo State">Ondo State</option>
+                          <option value="Lagos State">Lagos State</option>
+                          <option value="Ogun State">Ogun State</option>
+                          <option value="Federal Capital Territory">Federal Capital Territory (Abuja)</option>
+                          <option value="Other State">Other State in Nigeria</option>
+                        </select>
+                      </div>
+                    </div>
                   </div>
                 )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Delivery Instructions (optional)
+                    Special Delivery Instructions (optional)
                   </label>
                   <input
                     type="text"
                     value={deliveryNotes}
                     onChange={(e) => setDeliveryNotes(e.target.value)}
-                    placeholder="e.g. Call when entering gate, deliver to flat 3B"
+                    placeholder="e.g. Call before arrival, leave with security"
                     className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-brand-500"
                   />
-                </div>
-
-                {/* Priority / Express Delivery Option */}
-                <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl flex items-center justify-between gap-3">
-                  <div className="flex items-center space-x-2.5">
-                    <input
-                      type="checkbox"
-                      id="is-express-delivery"
-                      checked={isExpressDelivery}
-                      onChange={(e) => setIsExpressDelivery(e.target.checked)}
-                      className="w-4 h-4 text-amber-600 rounded border-amber-300 focus:ring-amber-500 cursor-pointer"
-                    />
-                    <label htmlFor="is-express-delivery" className="text-xs font-bold text-amber-950 cursor-pointer">
-                      ⚡ Same-Day Priority Dispatch (+₦{((deliveryConfig?.expressFeeCents ?? 250000) / 100).toLocaleString()})
-                    </label>
-                  </div>
-                  <span className="text-[10px] bg-amber-200/80 text-amber-900 font-bold px-2 py-0.5 rounded-full">3–6 Hrs</span>
                 </div>
               </div>
 
@@ -730,23 +802,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-600">
-                  <span>Doorstep Delivery ({state}):</span>
+                  <span>
+                    {deliveryCategory === 'WITHIN_ZONE'
+                      ? 'Within-Zone Pickup Fee (13 Coverage Zones):'
+                      : 'Outside-Zone Doorstep Delivery Fee:'}
+                  </span>
                   <span className="font-semibold text-slate-800">
-                    {isFree ? (
-                      <span className="text-emerald-600 font-bold">
-                        FREE (Order ≥ ₦{((deliveryConfig?.freeDeliveryThresholdCents ?? 5000000) / 100).toLocaleString()})
-                      </span>
-                    ) : (
-                      formatNaira(baseDeliveryFeeCents)
-                    )}
+                    {formatNaira(totalDeliveryFeeCents)}
                   </span>
                 </div>
-                {isExpressDelivery && (
-                  <div className="flex justify-between text-amber-700 font-medium">
-                    <span>⚡ Priority Dispatch Surcharge:</span>
-                    <span>+{formatNaira(expressFeeCents)}</span>
-                  </div>
-                )}
                 <div className="flex justify-between text-slate-900 font-black text-sm pt-2 border-t border-slate-200">
                   <span>Total Amount Due:</span>
                   <span className="text-brand-800 text-base">{formatNaira(grandTotalCents)}</span>
@@ -756,8 +820,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
               {/* Checkout Submit Button */}
               <button
                 type="submit"
-                disabled={isInitiating}
-                className="w-full py-4 rounded-2xl font-black text-sm text-white shadow-lg transition-all flex items-center justify-center space-x-2 disabled:opacity-75 bg-blue-700 hover:bg-blue-800 shadow-blue-600/30 active:scale-[0.98]"
+                disabled={isInitiating || (deliveryCategory === 'WITHIN_ZONE' && (!selectedOperatorId || zoneOperators.length === 0))}
+                className="w-full py-4 rounded-2xl font-black text-sm text-white shadow-lg transition-all flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed bg-blue-700 hover:bg-blue-800 shadow-blue-600/30 active:scale-[0.98]"
               >
                 {isInitiating ? (
                   <>

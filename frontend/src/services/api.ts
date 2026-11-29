@@ -269,9 +269,13 @@ export const paymentsApi = {
     name?: string;
     phone?: string;
     address?: string;
+    landmark?: string;
+    city?: string;
     location?: string;
     isExpress?: boolean;
     items?: any[];
+    deliveryCategory?: 'WITHIN_ZONE' | 'OUTSIDE_ZONE';
+    zoneId?: string;
     adpOperatorId?: string;
   }) => {
     const res = await apiClient.post('/payments/transactpay/create-order', data);
