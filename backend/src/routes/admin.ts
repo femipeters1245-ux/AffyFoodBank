@@ -937,6 +937,65 @@ router.get('/adp/applications/:id/doc-url', async (req: Request, res: Response, 
 });
 
 /**
+ * GET /api/v1/admin/adp/applications/:id/bank-details
+ * Securely reveals decrypted bank account details for Finance & Administrator staff.
+ * Every invocation is immutably logged to AuditLog.
+ */
+router.get('/adp/applications/:id/bank-details', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpOperatorService } = await import('../services/adpOperator.service');
+    const officerUserId = req.user?.sub;
+    const officerRole = req.user?.role || '';
+    if (!officerUserId) {
+      throw new UnauthorizedError('Officer authentication required');
+    }
+
+    const details = await adpOperatorService.revealBankDetails({
+      operatorId: req.params.id,
+      officerUserId,
+      officerRole,
+      ipAddress: req.ip,
+    });
+
+    res.json({
+      status: 'success',
+      data: details,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/v1/admin/adp/applications/:id/verify-bank
+ * Triggers a live server-side TransactPay name enquiry re-verification for an operator.
+ */
+router.post('/adp/applications/:id/verify-bank', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpOperatorService } = await import('../services/adpOperator.service');
+    const officerUserId = req.user?.sub;
+    const officerRole = req.user?.role || '';
+    if (!officerUserId) {
+      throw new UnauthorizedError('Officer authentication required');
+    }
+
+    const updated = await adpOperatorService.reverifyBankDetails({
+      operatorId: req.params.id,
+      officerUserId,
+      officerRole,
+    });
+
+    res.json({
+      status: 'success',
+      message: 'Bank verification re-query completed',
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * PATCH /api/v1/admin/adp/applications/:id/track
  * Verify an individual track (STUDENT | HOSTEL | PAYMENT)
  */

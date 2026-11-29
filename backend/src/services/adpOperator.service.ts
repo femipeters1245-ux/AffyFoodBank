@@ -3,10 +3,10 @@ import crypto from 'crypto';
 import prisma from '../prisma/client';
 import { supabaseAdmin } from './supabase-admin.service';
 import { coverageZoneService } from './coverageZone.service';
-import { encryptSensitiveData, maskAccountNumber } from './encryption.service';
+import { encryptSensitiveData, decryptSensitiveData, maskAccountNumber } from './encryption.service';
 import { transactPayService } from './transactpay.service';
 import logger from '../utils/logger';
-import { BadRequestError, NotFoundError } from '../utils/errors';
+import { BadRequestError, NotFoundError, ForbiddenError } from '../utils/errors';
 
 export interface SubmitAdpApplicationInput {
   coverageZoneId: string;
@@ -27,6 +27,49 @@ export interface SubmitAdpApplicationInput {
   accountNumber: string;
   accountName: string;
   alternativeContact?: string;
+}
+
+/**
+ * Evaluates whether an applicant legal name matches the beneficiary name
+ * returned by TransactPay bank name enquiry.
+ * Normalizes punctuation, honorifics, titles, and whitespace.
+ */
+export function checkNameMatch(
+  applicantName: string,
+  bankBeneficiaryName: string
+): { isMatch: boolean; confidence: 'HIGH' | 'LOW' | 'NONE' } {
+  if (!applicantName || !bankBeneficiaryName) {
+    return { isMatch: false, confidence: 'NONE' };
+  }
+
+  const cleanTokens = (str: string) =>
+    str
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !['mr', 'mrs', 'miss', 'ms', 'dr', 'prof'].includes(w));
+
+  const appTokens = cleanTokens(applicantName);
+  const bankTokens = cleanTokens(bankBeneficiaryName);
+
+  if (appTokens.length === 0 || bankTokens.length === 0) {
+    return { isMatch: false, confidence: 'NONE' };
+  }
+
+  // Count how many tokens from applicantName appear anywhere in bankBeneficiaryName
+  const matchingTokens = appTokens.filter((token) => bankTokens.includes(token));
+
+  // If 2 or more tokens match, or 1 token matches when applicant only provided 1 token -> HIGH
+  if (matchingTokens.length >= 2 || (appTokens.length === 1 && matchingTokens.length === 1)) {
+    return { isMatch: true, confidence: 'HIGH' };
+  }
+
+  // Single token match out of multiple -> LOW (partial match, e.g. same surname but different given name)
+  if (matchingTokens.length === 1) {
+    return { isMatch: true, confidence: 'LOW' };
+  }
+
+  return { isMatch: false, confidence: 'NONE' };
 }
 
 export class AdpOperatorService {
@@ -162,7 +205,18 @@ export class AdpOperatorService {
 
       if (nameEnquiryRes?.accountName) {
         verifiedAccountName = nameEnquiryRes.accountName;
-        paymentVerificationNotes = `TransactPay Name Enquiry confirmed beneficiary: ${verifiedAccountName}`;
+        const match = checkNameMatch(input.fullName, verifiedAccountName);
+
+        if (match.isMatch && match.confidence === 'HIGH') {
+          paymentVerificationStatus = 'APPROVED';
+          paymentVerificationNotes = `TransactPay Name Enquiry confirmed beneficiary: ${verifiedAccountName} (Legal name matched).`;
+        } else if (match.isMatch && match.confidence === 'LOW') {
+          paymentVerificationStatus = 'MANUAL_REVIEW';
+          paymentVerificationNotes = `Partial name match: Bank returned "${verifiedAccountName}" for applicant "${input.fullName}". Flagged for Finance review.`;
+        } else {
+          paymentVerificationStatus = 'MANUAL_REVIEW';
+          paymentVerificationNotes = `Name mismatch: Bank beneficiary "${verifiedAccountName}" does not match applicant legal name "${input.fullName}". Flagged for Finance review.`;
+        }
       }
     } catch (neErr: any) {
       logger.warn('[AdpOperatorService] Bank name enquiry failed or timed out:', neErr.message);
@@ -685,6 +739,203 @@ export class AdpOperatorService {
     }
     const { storageService } = await import('./storage.service');
     return storageService.createSignedDownloadUrl(operator.studentIdDocPath, 900);
+  }
+
+  /**
+   * Securely decrypts and reveals raw bank account details for an ADP applicant.
+   * STRICT ACCESS CONTROL: Only Admin, SuperAdmin, and FinanceStaff roles can access.
+   * Every access is immutably logged to the AuditLog (without storing the raw account number).
+   */
+  async revealBankDetails(params: {
+    operatorId: string;
+    officerUserId: string;
+    officerRole: string;
+    ipAddress?: string;
+  }) {
+    const allowedRoles = ['Admin', 'SuperAdmin', 'FinanceStaff'];
+    if (!allowedRoles.includes(params.officerRole)) {
+      throw new ForbiddenError(
+        'Access restricted: Only Finance and Administrator staff can view sensitive bank account records.'
+      );
+    }
+
+    let record: any = null;
+    try {
+      record = await prisma.adpOperator.findUnique({
+        where: { id: params.operatorId },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('*')
+          .eq('id', params.operatorId)
+          .single();
+        record = data;
+      }
+    }
+
+    if (!record) {
+      throw new NotFoundError('ADP operator application not found');
+    }
+
+    // Decrypt account number
+    const decryptedAccount = decryptSensitiveData(record.accountNumberEncrypted);
+
+    // Audit log this sensitive data access (never storing the decrypted account number!)
+    const auditPayload = {
+      userId: params.officerUserId,
+      action: 'ADP_BANK_DETAILS_ACCESSED',
+      targetTable: 'AdpOperator',
+      targetId: params.operatorId,
+      ipAddress: params.ipAddress || null,
+      newValues: {
+        bankName: record.bankName,
+        bankCode: record.bankCode,
+        accountNumberMasked: record.accountNumberMasked,
+        officerRole: params.officerRole,
+        accessedAt: new Date().toISOString(),
+      },
+    };
+
+    try {
+      await prisma.auditLog.create({ data: auditPayload as any });
+    } catch {
+      if (supabaseAdmin) {
+        await supabaseAdmin.from('AuditLog').insert([auditPayload]);
+      }
+    }
+
+    logger.info(
+      `[AdpOperatorService] Sensitive bank details revealed for operator ${params.operatorId} by officer ${params.officerUserId} (${params.officerRole})`
+    );
+
+    return {
+      operatorId: params.operatorId,
+      bankName: record.bankName,
+      bankCode: record.bankCode,
+      accountName: record.accountName,
+      accountNumber: decryptedAccount,
+      accountNumberMasked: record.accountNumberMasked,
+      nameEnquiryVerifiedName: record.nameEnquiryVerifiedName,
+    };
+  }
+
+  /**
+   * Re-queries TransactPay server-side name enquiry for an operator's stored bank details.
+   * Compares the legal name, updates payment track status, and logs to verification history.
+   */
+  async reverifyBankDetails(params: {
+    operatorId: string;
+    officerUserId: string;
+    officerRole: string;
+  }) {
+    const allowedRoles = ['Admin', 'SuperAdmin', 'FinanceStaff'];
+    if (!allowedRoles.includes(params.officerRole)) {
+      throw new ForbiddenError(
+        'Access restricted: Only Finance and Administrator staff can trigger bank verification.'
+      );
+    }
+
+    let record: any = null;
+    try {
+      record = await prisma.adpOperator.findUnique({
+        where: { id: params.operatorId },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('*')
+          .eq('id', params.operatorId)
+          .single();
+        record = data;
+      }
+    }
+
+    if (!record) {
+      throw new NotFoundError('ADP operator application not found');
+    }
+
+    // Decrypt stored account number to make the name enquiry call
+    const decryptedAccount = decryptSensitiveData(record.accountNumberEncrypted);
+
+    let verifiedAccountName: string | null = null;
+    let newStatus = 'MANUAL_REVIEW';
+    let notes = '';
+
+    try {
+      const enquiryRes = await transactPayService.nameEnquiry({
+        accountNumber: decryptedAccount,
+        bankCode: record.bankCode,
+      });
+
+      if (enquiryRes?.accountName) {
+        verifiedAccountName = enquiryRes.accountName;
+        const match = checkNameMatch(record.fullName, verifiedAccountName);
+
+        if (match.isMatch && match.confidence === 'HIGH') {
+          newStatus = 'APPROVED';
+          notes = `TransactPay Re-query: Verified beneficiary "${verifiedAccountName}" (Matched applicant legal name).`;
+        } else if (match.isMatch && match.confidence === 'LOW') {
+          newStatus = 'MANUAL_REVIEW';
+          notes = `TransactPay Re-query: Partial name match ("${verifiedAccountName}" vs "${record.fullName}"). Manual review required.`;
+        } else {
+          newStatus = 'MANUAL_REVIEW';
+          notes = `TransactPay Re-query: Name mismatch (Bank has "${verifiedAccountName}", applicant is "${record.fullName}").`;
+        }
+      } else {
+        notes = 'TransactPay Re-query returned empty account name. Manual review required.';
+      }
+    } catch (err: any) {
+      notes = `TransactPay Re-query failed: ${err.message || 'Unknown network error'}. Requires manual review.`;
+    }
+
+    const now = new Date();
+    const updateData: any = {
+      paymentVerificationStatus: newStatus,
+      paymentVerificationNotes: notes,
+      paymentVerifiedBy: params.officerUserId,
+      paymentVerifiedAt: now,
+      updatedAt: now,
+    };
+    if (verifiedAccountName) {
+      updateData.nameEnquiryVerifiedName = verifiedAccountName;
+    }
+
+    try {
+      await prisma.adpOperator.update({
+        where: { id: params.operatorId },
+        data: updateData,
+      });
+
+      await prisma.adpVerificationHistory.create({
+        data: {
+          adpOperatorId: params.operatorId,
+          track: 'PAYMENT',
+          oldStatus: record.paymentVerificationStatus,
+          newStatus,
+          reason: notes,
+          officerUserId: params.officerUserId,
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        await supabaseAdmin.from('AdpOperator').update(updateData).eq('id', params.operatorId);
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: params.operatorId,
+            track: 'PAYMENT',
+            oldStatus: record.paymentVerificationStatus,
+            newStatus,
+            reason: notes,
+            officerUserId: params.officerUserId,
+          },
+        ]);
+      }
+    }
+
+    return this.getApplicationById(params.operatorId);
   }
 
   /**

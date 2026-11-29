@@ -559,6 +559,9 @@ export const AdminDashboardPage: React.FC = () => {
   const [suspensionReasonInput, setSuspensionReasonInput] = useState('');
   const [showSuspendModal, setShowSuspendModal] = useState(false);
   const [showBlockModal, setShowBlockModal] = useState(false);
+  const [revealedBankDetails, setRevealedBankDetails] = useState<{ [appId: string]: string }>({});
+  const [isRevealingBank, setIsRevealingBank] = useState(false);
+  const [isReverifyingBank, setIsReverifyingBank] = useState(false);
 
   const loadAdpApplications = useCallback(async () => {
     try {
@@ -607,6 +610,35 @@ export const AdminDashboardPage: React.FC = () => {
       alert(err.response?.data?.message || err.message || 'Verification update failed');
     } finally {
       setIsVerifying(false);
+    }
+  };
+
+  const handleRevealBankDetails = async (appId: string) => {
+    try {
+      setIsRevealingBank(true);
+      const res = await adminApi.revealAdpBankDetails(appId);
+      if (res?.accountNumber) {
+        setRevealedBankDetails((prev) => ({ ...prev, [appId]: res.accountNumber }));
+        showToast('🔓 Full NUBAN account revealed (Access logged to Security Audit Trail)', 'info');
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Failed to reveal bank details');
+    } finally {
+      setIsRevealingBank(false);
+    }
+  };
+
+  const handleReverifyBank = async (appId: string) => {
+    try {
+      setIsReverifyingBank(true);
+      const updated = await adminApi.reverifyAdpBank(appId);
+      setSelectedApp(updated);
+      showToast('✓ Bank details re-queried via TransactPay', 'success');
+      await loadAdpApplications();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Bank re-verification failed');
+    } finally {
+      setIsReverifyingBank(false);
     }
   };
 
@@ -3961,19 +3993,58 @@ export const AdminDashboardPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="space-y-1 text-slate-600 text-[11px]">
+                  <div className="space-y-1.5 text-slate-600 text-[11px]">
                     <div><strong>Bank:</strong> {selectedApp.bankName}</div>
-                    <div><strong>NUBAN:</strong> {selectedApp.accountNumberMasked}</div>
+                    <div className="flex items-center gap-2">
+                      <strong>NUBAN:</strong>
+                      {revealedBankDetails[selectedApp.id] ? (
+                        <span className="font-mono font-bold text-slate-900 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
+                          🔓 {revealedBankDetails[selectedApp.id]}
+                        </span>
+                      ) : (
+                        <span className="font-mono">{selectedApp.accountNumberMasked}</span>
+                      )}
+                      {!revealedBankDetails[selectedApp.id] ? (
+                        <button
+                          type="button"
+                          disabled={isRevealingBank}
+                          onClick={() => handleRevealBankDetails(selectedApp.id)}
+                          className="text-[10px] text-brand-600 hover:text-brand-800 underline font-semibold disabled:opacity-40"
+                          title="Decrypts full account number. Access is immutably logged to AuditLog."
+                        >
+                          {isRevealingBank ? 'Decrypting...' : 'Reveal (Audit Logged)'}
+                        </button>
+                      ) : (
+                        <span className="text-[9px] text-amber-700 font-semibold">(Access Logged)</span>
+                      )}
+                    </div>
                     <div><strong>Claimed Name:</strong> {selectedApp.accountName}</div>
                     {selectedApp.nameEnquiryVerifiedName && (
                       <div className="text-emerald-700">
                         <strong>TransactPay Confirmed:</strong> {selectedApp.nameEnquiryVerifiedName}
                       </div>
                     )}
+                    {selectedApp.paymentVerificationNotes && (
+                      <div className="p-2 bg-slate-100 rounded-lg text-[10px] text-slate-700 border border-slate-200">
+                        <strong>Enquiry Note:</strong> {selectedApp.paymentVerificationNotes}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Re-verify Bank Action */}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={isReverifyingBank}
+                      onClick={() => handleReverifyBank(selectedApp.id)}
+                      className="w-full py-1 bg-slate-200 hover:bg-slate-300 disabled:opacity-40 text-slate-700 font-bold rounded-lg text-[10px] transition flex items-center justify-center gap-1"
+                    >
+                      {isReverifyingBank ? 'Re-querying TransactPay...' : '🔄 Re-query TransactPay Name Enquiry'}
+                    </button>
                   </div>
 
                   {/* Track Actions */}
-                  <div className="flex gap-1.5 pt-6">
+                  <div className="flex gap-1.5 pt-2">
                     <button
                       type="button"
                       disabled={isVerifying}

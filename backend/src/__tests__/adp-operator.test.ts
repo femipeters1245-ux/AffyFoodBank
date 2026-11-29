@@ -4,7 +4,7 @@ import {
   decryptSensitiveData,
   maskAccountNumber,
 } from '../services/encryption.service';
-import { adpOperatorService } from '../services/adpOperator.service';
+import { adpOperatorService, checkNameMatch } from '../services/adpOperator.service';
 import { coverageZoneService } from '../services/coverageZone.service';
 import { transactPayService } from '../services/transactpay.service';
 import prisma from '../prisma/client';
@@ -18,6 +18,9 @@ jest.mock('../prisma/client', () => ({
     update: jest.fn(),
   },
   adpVerificationHistory: {
+    create: jest.fn(),
+  },
+  auditLog: {
     create: jest.fn(),
   },
   role: {
@@ -601,6 +604,246 @@ describe('ADP Operator & Financial Encryption Suite', () => {
           isActive: false,
           suspensionReason: 'Temporary semester examination leave',
         }),
+      });
+    });
+  });
+
+  describe('5. Milestone 6: Bank Name Enquiry, Sensitive Data Protection & Audit Trail', () => {
+    describe('checkNameMatch algorithm', () => {
+      it('should return HIGH confidence when 2 or more legal name tokens match', () => {
+        const result = checkNameMatch('Adekunle Gold', 'GOLD ADEKUNLE OLUWASEUN');
+        expect(result.isMatch).toBe(true);
+        expect(result.confidence).toBe('HIGH');
+      });
+
+      it('should handle Nigerian name order variations and punctuation', () => {
+        const result = checkNameMatch('Babatunde, Fashola', 'FASHOLA BABATUNDE');
+        expect(result.isMatch).toBe(true);
+        expect(result.confidence).toBe('HIGH');
+      });
+
+      it('should return LOW confidence for single-token partial matches (e.g. same surname)', () => {
+        const result = checkNameMatch('Adekunle Gold', 'ADEKUNLE TIWA');
+        expect(result.isMatch).toBe(true);
+        expect(result.confidence).toBe('LOW');
+      });
+
+      it('should return NONE when names are completely different', () => {
+        const result = checkNameMatch('Adekunle Gold', 'CHUKWUMA OBI EMMANUEL');
+        expect(result.isMatch).toBe(false);
+        expect(result.confidence).toBe('NONE');
+      });
+    });
+
+    describe('Application submission name-enquiry matching outcomes', () => {
+      it('should auto-approve payment track when beneficiary name matches applicant legal name', async () => {
+        jest.spyOn(coverageZoneService, 'validateActiveZone').mockResolvedValue({
+          id: 'zone-1', name: 'NNPC', isActive: true,
+        } as any);
+        (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(null);
+
+        jest.spyOn(transactPayService, 'nameEnquiry').mockResolvedValue({
+          accountName: 'ADEKUNLE GOLD',
+          accountNumber: '0123456789',
+          bankCode: '058',
+          responseCode: '00',
+          status: 'SUCCESSFUL',
+        });
+
+        (prisma.adpOperator.create as jest.Mock).mockImplementation(async ({ data }) => ({
+          ...data,
+          id: 'adp-matched',
+          applicationReference: 'ADP-20261129-MATCH',
+          createdAt: new Date().toISOString(),
+        }));
+        (prisma.adpVerificationHistory.create as jest.Mock).mockResolvedValue({ id: 'hist-m6-1' });
+
+        const result = await adpOperatorService.submitApplication('usr-match', {
+          coverageZoneId: 'zone-1',
+          fullName: 'Adekunle Gold',
+          matricNumber: 'CSC/2022/999',
+          faculty: 'Science',
+          department: 'Computer Science',
+          academicLevel: '300L',
+          phone: '08012345678',
+          email: 'ade@unilesa.edu.ng',
+          hostelName: 'Gold Hall',
+          hostelAddress: 'NNPC Area',
+          bankName: 'GTBank',
+          bankCode: '058',
+          accountNumber: '0123456789',
+          accountName: 'Adekunle Gold',
+        });
+
+        expect(result.paymentVerificationStatus).toBe('APPROVED');
+        const createCall = (prisma.adpOperator.create as jest.Mock).mock.calls[0][0];
+        expect(createCall.data.paymentVerificationStatus).toBe('APPROVED');
+        expect(createCall.data.paymentVerificationNotes).toMatch(/Legal name matched/i);
+      });
+
+      it('should flag MANUAL_REVIEW when beneficiary name does not match applicant legal name', async () => {
+        jest.spyOn(coverageZoneService, 'validateActiveZone').mockResolvedValue({
+          id: 'zone-1', name: 'NNPC', isActive: true,
+        } as any);
+        (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(null);
+
+        // Bank returns a completely different beneficiary
+        jest.spyOn(transactPayService, 'nameEnquiry').mockResolvedValue({
+          accountName: 'CHUKWUMA OBI EMMANUEL',
+          accountNumber: '0123456789',
+          bankCode: '058',
+          responseCode: '00',
+          status: 'SUCCESSFUL',
+        });
+
+        (prisma.adpOperator.create as jest.Mock).mockImplementation(async ({ data }) => ({
+          ...data,
+          id: 'adp-mismatched',
+          applicationReference: 'ADP-20261129-MISMATCH',
+          createdAt: new Date().toISOString(),
+        }));
+        (prisma.adpVerificationHistory.create as jest.Mock).mockResolvedValue({ id: 'hist-m6-2' });
+
+        const result = await adpOperatorService.submitApplication('usr-mismatch', {
+          coverageZoneId: 'zone-1',
+          fullName: 'Adekunle Gold',
+          matricNumber: 'CSC/2022/999',
+          faculty: 'Science',
+          department: 'Computer Science',
+          academicLevel: '300L',
+          phone: '08012345678',
+          email: 'ade@unilesa.edu.ng',
+          hostelName: 'Gold Hall',
+          hostelAddress: 'NNPC Area',
+          bankName: 'GTBank',
+          bankCode: '058',
+          accountNumber: '0123456789',
+          accountName: 'Adekunle Gold',
+        });
+
+        expect(result.paymentVerificationStatus).toBe('MANUAL_REVIEW');
+        const createCall = (prisma.adpOperator.create as jest.Mock).mock.calls[0][0];
+        expect(createCall.data.paymentVerificationStatus).toBe('MANUAL_REVIEW');
+        expect(createCall.data.paymentVerificationNotes).toMatch(/Name mismatch/i);
+      });
+    });
+
+    describe('Sensitive bank details decryption & AuditLog protection', () => {
+      const encryptedAccount = encryptSensitiveData('0123456789');
+      const mockOpRecord = {
+        id: 'op-bank-1',
+        fullName: 'Adekunle Gold',
+        bankName: 'Guaranty Trust Bank',
+        bankCode: '058',
+        accountName: 'Adekunle Gold',
+        accountNumberEncrypted: encryptedAccount,
+        accountNumberMasked: '******6789',
+        nameEnquiryVerifiedName: 'ADEKUNLE GOLD',
+        paymentVerificationStatus: 'APPROVED',
+      };
+
+      it('should allow FinanceStaff to reveal full decrypted bank account and log to AuditLog', async () => {
+        (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue(mockOpRecord);
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({ id: 'audit-1' });
+
+        const result = await adpOperatorService.revealBankDetails({
+          operatorId: 'op-bank-1',
+          officerUserId: 'finance-officer-1',
+          officerRole: 'FinanceStaff',
+          ipAddress: '192.168.1.50',
+        });
+
+        // Verifies plain text account is decrypted correctly
+        expect(result.accountNumber).toBe('0123456789');
+        expect(result.accountNumberMasked).toBe('******6789');
+
+        // Verifies AuditLog entry was created
+        expect(prisma.auditLog.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            userId: 'finance-officer-1',
+            action: 'ADP_BANK_DETAILS_ACCESSED',
+            targetTable: 'AdpOperator',
+            targetId: 'op-bank-1',
+            ipAddress: '192.168.1.50',
+          }),
+        });
+
+        // CRITICAL DATA PROTECTION: AuditLog MUST NOT store the raw decrypted account number
+        const auditCallData = (prisma.auditLog.create as jest.Mock).mock.calls[0][0].data;
+        const loggedValues = JSON.stringify(auditCallData.newValues);
+        expect(loggedValues).not.toContain('0123456789');
+        expect(loggedValues).toContain('******6789');
+      });
+
+      it('should allow Admin to reveal full bank account details', async () => {
+        (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue(mockOpRecord);
+        (prisma.auditLog.create as jest.Mock).mockResolvedValue({ id: 'audit-2' });
+
+        const result = await adpOperatorService.revealBankDetails({
+          operatorId: 'op-bank-1',
+          officerUserId: 'admin-officer-1',
+          officerRole: 'Admin',
+        });
+
+        expect(result.accountNumber).toBe('0123456789');
+      });
+
+      it('should reject unauthorized roles (LogisticsStaff) from viewing sensitive bank records', async () => {
+        await expect(
+          adpOperatorService.revealBankDetails({
+            operatorId: 'op-bank-1',
+            officerUserId: 'logistics-user-1',
+            officerRole: 'LogisticsStaff',
+          })
+        ).rejects.toThrow(/Access restricted/i);
+
+        expect(prisma.auditLog.create).not.toHaveBeenCalled();
+      });
+
+      it('should reverify bank details via live name enquiry and update status', async () => {
+        (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue({
+          ...mockOpRecord,
+          paymentVerificationStatus: 'MANUAL_REVIEW',
+        });
+        (prisma.adpOperator.update as jest.Mock).mockResolvedValue({
+          ...mockOpRecord,
+          paymentVerificationStatus: 'APPROVED',
+        });
+        (prisma.adpVerificationHistory.create as jest.Mock).mockResolvedValue({ id: 'hist-m6-3' });
+
+        jest.spyOn(transactPayService, 'nameEnquiry').mockResolvedValue({
+          accountName: 'ADEKUNLE GOLD',
+          accountNumber: '0123456789',
+          bankCode: '058',
+          responseCode: '00',
+          status: 'SUCCESSFUL',
+        });
+
+        await adpOperatorService.reverifyBankDetails({
+          operatorId: 'op-bank-1',
+          officerUserId: 'finance-officer-1',
+          officerRole: 'FinanceStaff',
+        });
+
+        expect(transactPayService.nameEnquiry).toHaveBeenCalledWith({
+          accountNumber: '0123456789',
+          bankCode: '058',
+        });
+
+        expect(prisma.adpOperator.update).toHaveBeenCalledWith({
+          where: { id: 'op-bank-1' },
+          data: expect.objectContaining({
+            paymentVerificationStatus: 'APPROVED',
+          }),
+        });
+
+        expect(prisma.adpVerificationHistory.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            adpOperatorId: 'op-bank-1',
+            track: 'PAYMENT',
+            newStatus: 'APPROVED',
+          }),
+        });
       });
     });
   });

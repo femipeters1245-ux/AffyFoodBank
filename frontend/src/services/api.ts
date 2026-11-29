@@ -461,6 +461,14 @@ export const adminApi = {
     const res = await apiClient.get(`/admin/adp/applications/${id}/doc-url`);
     return res.data?.signedUrl;
   },
+  revealAdpBankDetails: async (id: string) => {
+    const res = await apiClient.get(`/admin/adp/applications/${id}/bank-details`);
+    return res.data?.data;
+  },
+  reverifyAdpBank: async (id: string) => {
+    const res = await apiClient.post(`/admin/adp/applications/${id}/verify-bank`);
+    return res.data?.data;
+  },
   verifyAdpTrack: async (id: string, data: { track: 'STUDENT' | 'HOSTEL' | 'PAYMENT'; status: string; notes?: string }) => {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/track`, data);
     return res.data?.data;
