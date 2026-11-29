@@ -67,10 +67,27 @@ async function recordOrderInDatabase(params: {
   address?: string;
   items?: Array<{ productId?: string; name: string; quantity: number; priceCents: number }>;
   status?: 'PENDING' | 'PROCESSING';
+  deliveryCategory?: 'WITHIN_ZONE' | 'OUTSIDE_ZONE';
+  deliveryFeeCents?: number;
+  pricingVersion?: number;
   adpOperatorId?: string;
+  collectionVerificationCode?: string;
 }) {
   try {
-    const { orderReference, amountCents, email, name, phone, address, items, status = 'PENDING' } = params;
+    const {
+      orderReference,
+      amountCents,
+      email,
+      name,
+      phone,
+      address,
+      items,
+      status = 'PENDING',
+      deliveryCategory = 'WITHIN_ZONE',
+      deliveryFeeCents = 70000,
+      pricingVersion = 1,
+      collectionVerificationCode,
+    } = params;
 
     // Check if user/profile exists
     let customerProfile = await prisma.customerProfile.findFirst({
@@ -163,22 +180,48 @@ async function recordOrderInDatabase(params: {
       let validAdpOperator: any = null;
       let adpSnapshot: any = null;
       if (params.adpOperatorId) {
-        validAdpOperator = await prisma.adpOperator.findUnique({
-          where: { id: params.adpOperatorId },
-          include: { coverageZone: true },
-        });
+        try {
+          validAdpOperator = await prisma.adpOperator.findUnique({
+            where: { id: params.adpOperatorId },
+            include: { coverageZone: true },
+          });
+        } catch {
+          const { supabaseAdmin } = await import('../services/supabase-admin.service');
+          if (supabaseAdmin) {
+            const { data } = await supabaseAdmin
+              .from('AdpOperator')
+              .select('*, coverageZone:CoverageZone(*)')
+              .eq('id', params.adpOperatorId)
+              .maybeSingle();
+            validAdpOperator = data;
+          }
+        }
+
         if (validAdpOperator && validAdpOperator.isActive && validAdpOperator.status === 'APPROVED') {
           adpSnapshot = {
+            deliveryCategory: 'WITHIN_ZONE',
+            deliveryFeeAppliedCents: deliveryFeeCents,
+            pricingVersion,
+            collectionVerificationCode: collectionVerificationCode || Math.floor(100000 + Math.random() * 900000).toString(),
             operatorId: validAdpOperator.id,
             operatorName: validAdpOperator.fullName,
+            operatorFirstName: validAdpOperator.fullName ? validAdpOperator.fullName.trim().split(' ')[0] : 'Operator',
             operatorPhone: validAdpOperator.phone,
             hostelName: validAdpOperator.hostelName,
             hostelAddress: validAdpOperator.hostelAddress,
             closestLandmark: validAdpOperator.closestLandmark,
-            zoneName: validAdpOperator.coverageZone?.name,
+            zoneId: validAdpOperator.coverageZoneId,
+            zoneName: validAdpOperator.coverageZone?.name || 'UNILESA Zone',
             assignedAt: new Date().toISOString(),
           };
         }
+      } else if (deliveryCategory === 'OUTSIDE_ZONE') {
+        adpSnapshot = {
+          deliveryCategory: 'OUTSIDE_ZONE',
+          deliveryFeeAppliedCents: deliveryFeeCents,
+          pricingVersion,
+          assignedAt: new Date().toISOString(),
+        };
       }
 
       // Create Order
@@ -250,45 +293,130 @@ async function recordOrderInDatabase(params: {
  */
 router.post('/transactpay/create-order', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { amountNaira, email, name, phone, address, location, isExpress, items, redirectUrl, adpOperatorId } = req.body;
+    const {
+      amountNaira,
+      email,
+      name,
+      phone,
+      address,
+      location,
+      isExpress,
+      items,
+      redirectUrl,
+      deliveryCategory,
+      zoneId,
+      adpOperatorId,
+    } = req.body;
 
     if (!email) {
       throw new BadRequestError('Customer email is required');
     }
 
-    // 1. Authoritative delivery fee calculation
+    const { getDeliveryFeeConfig, calculateAuthoritativeDeliveryFee, isOfficialZone } = await import('../services/deliveryFee.service');
+    const { coverageZoneService } = await import('../services/coverageZone.service');
+    const feeConfig = await getDeliveryFeeConfig();
+
+    // 1. Authoritative delivery fee calculation & category validation
     const resolvedItems = items || [];
     const itemsSubtotalCents = resolvedItems.reduce(
       (s: number, it: any) => s + (Number(it.quantity || 1) * Number(it.priceCents || 0)),
       0
     );
 
-    let finalAmountNaira = Number(amountNaira);
+    let authoritativeDeliveryFeeCents = feeConfig.withinZoneFeeCents;
+    let effectiveCategory: 'WITHIN_ZONE' | 'OUTSIDE_ZONE' = 'WITHIN_ZONE';
+    let validatedOperator: any = null;
 
-    if (itemsSubtotalCents > 0) {
-      const { calculateAuthoritativeDeliveryFee } = await import('../services/deliveryFee.service');
+    if (deliveryCategory === 'WITHIN_ZONE' || (adpOperatorId && deliveryCategory !== 'OUTSIDE_ZONE')) {
+      effectiveCategory = 'WITHIN_ZONE';
+
+      if (!adpOperatorId) {
+        throw new BadRequestError(
+          'Doorstep delivery is not offered inside UNILESA coverage zones. An approved ADP hostel port must be selected for package pickup.'
+        );
+      }
+
+      // Validate zone if supplied
+      if (zoneId) {
+        await coverageZoneService.validateActiveZone(zoneId);
+      }
+
+      // Validate operator
+      try {
+        const prismaClient = (await import('../prisma/client')).default;
+        validatedOperator = await prismaClient.adpOperator.findUnique({
+          where: { id: adpOperatorId },
+          include: { coverageZone: true },
+        });
+      } catch {
+        const { supabaseAdmin } = await import('../services/supabase-admin.service');
+        if (supabaseAdmin) {
+          const { data } = await supabaseAdmin
+            .from('AdpOperator')
+            .select('*, coverageZone:CoverageZone(*)')
+            .eq('id', adpOperatorId)
+            .maybeSingle();
+          validatedOperator = data;
+        }
+      }
+
+      if (!validatedOperator || !validatedOperator.isActive || validatedOperator.status !== 'APPROVED') {
+        throw new BadRequestError('The selected ADP delivery port is not valid, unapproved, or no longer active. Please choose another port.');
+      }
+
+      if (zoneId && validatedOperator.coverageZoneId !== zoneId) {
+        throw new BadRequestError('The selected ADP delivery port does not match the chosen coverage zone.');
+      }
+
+      authoritativeDeliveryFeeCents = feeConfig.withinZoneFeeCents;
+    } else if (deliveryCategory === 'OUTSIDE_ZONE') {
+      effectiveCategory = 'OUTSIDE_ZONE';
+
+      if (adpOperatorId) {
+        throw new BadRequestError('ADP hostel pickup is only available inside official coverage zones. Outside-zone orders must use doorstep delivery.');
+      }
+
+      if (!address || typeof address !== 'string' || address.trim().length === 0) {
+        throw new BadRequestError('A valid delivery address is required for doorstep delivery outside coverage zones.');
+      }
+
+      authoritativeDeliveryFeeCents = feeConfig.outsideZoneFeeCents;
+    } else {
+      // Legacy caller backward compatibility
       const selectedLocation = (location || (address ? address.split(',').pop() : '') || '').trim();
-      const authoritativeDelivery = await calculateAuthoritativeDeliveryFee(
+      const isOfficial = isOfficialZone(selectedLocation);
+
+      if (isOfficial && !adpOperatorId) {
+        throw new BadRequestError(
+          'Doorstep delivery is not offered inside UNILESA coverage zones. An approved ADP hostel port must be selected for package pickup.'
+        );
+      }
+
+      const legacyCalc = await calculateAuthoritativeDeliveryFee(
         itemsSubtotalCents,
         selectedLocation,
         Boolean(isExpress)
       );
-      const serverExpectedTotalNaira = (itemsSubtotalCents + authoritativeDelivery.deliveryFeeCents) / 100;
-
-      // Reject tampered underpayment requests
-      if (amountNaira && Number(amountNaira) < serverExpectedTotalNaira) {
-        throw new BadRequestError(
-          `Payment amount mismatch: Expected ₦${serverExpectedTotalNaira.toLocaleString()} (Items: ₦${(itemsSubtotalCents / 100).toLocaleString()}, Delivery: ₦${(authoritativeDelivery.deliveryFeeCents / 100).toLocaleString()}), but received ₦${Number(amountNaira).toLocaleString()}`
-        );
-      }
-      finalAmountNaira = serverExpectedTotalNaira;
+      authoritativeDeliveryFeeCents = legacyCalc.deliveryFeeCents;
+      effectiveCategory = legacyCalc.deliveryCategory;
     }
+
+    const serverExpectedTotalNaira = (itemsSubtotalCents + authoritativeDeliveryFeeCents) / 100;
+
+    // Reject tampered underpayment requests
+    if (amountNaira && Number(amountNaira) < serverExpectedTotalNaira) {
+      throw new BadRequestError(
+        `Payment amount mismatch: Expected ₦${serverExpectedTotalNaira.toLocaleString()} (Items: ₦${(itemsSubtotalCents / 100).toLocaleString()}, Delivery: ₦${(authoritativeDeliveryFeeCents / 100).toLocaleString()}), but received ₦${Number(amountNaira).toLocaleString()}`
+      );
+    }
+    const finalAmountNaira = serverExpectedTotalNaira;
 
     if (!finalAmountNaira || finalAmountNaira <= 0) {
       throw new BadRequestError('Valid amount in Naira is required');
     }
 
     const orderReference = `TP_ORD_${Date.now()}_${uuidv4().replace(/-/g, '').slice(0, 8)}`;
+    const collectionVerificationCode = Math.floor(100000 + Math.random() * 900000).toString();
     const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || 'PGW-PUBLICKEY-493151248075433389622408C227C1E2';
     const encKey = process.env.TRANSACTPAY_ENCRYPTION_KEY;
 
@@ -338,14 +466,18 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
           // Record pending order in DB
           await recordOrderInDatabase({
             orderReference,
-            amountCents: Math.round(Number(amountNaira) * 100),
+            amountCents: Math.round(Number(finalAmountNaira) * 100),
             email,
             name,
             phone,
             address,
             items,
             status: 'PENDING',
+            deliveryCategory: effectiveCategory,
+            deliveryFeeCents: authoritativeDeliveryFeeCents,
+            pricingVersion: feeConfig.pricingVersion || 1,
             adpOperatorId,
+            collectionVerificationCode,
           });
 
           const orderData = resData.data?.order || resData.data || {};
@@ -354,6 +486,10 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
             orderReference,
             processorReference: orderData?.processorReference || resData.data?.processorReference,
             data: resData.data,
+            deliveryCategory: effectiveCategory,
+            deliveryFeeCents: authoritativeDeliveryFeeCents,
+            pricingVersion: feeConfig.pricingVersion || 1,
+            collectionVerificationCode: effectiveCategory === 'WITHIN_ZONE' ? collectionVerificationCode : undefined,
             checkoutUrl:
               resData.data?.checkout_url ||
               orderData?.checkoutUrl ||
@@ -371,11 +507,31 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
     }
 
     // Fallback sandbox simulation if gateway is unreachable
+    await recordOrderInDatabase({
+      orderReference,
+      amountCents: Math.round(Number(finalAmountNaira) * 100),
+      email,
+      name,
+      phone,
+      address,
+      items,
+      status: 'PENDING',
+      deliveryCategory: effectiveCategory,
+      deliveryFeeCents: authoritativeDeliveryFeeCents,
+      pricingVersion: feeConfig.pricingVersion || 1,
+      adpOperatorId,
+      collectionVerificationCode,
+    });
+
     const virtualAccountNumber = `79${Math.floor(10000000 + Math.random() * 90000000)}`;
     res.json({
       status: 'success',
       orderReference,
-      amountNaira,
+      amountNaira: finalAmountNaira,
+      deliveryCategory: effectiveCategory,
+      deliveryFeeCents: authoritativeDeliveryFeeCents,
+      pricingVersion: feeConfig.pricingVersion || 1,
+      collectionVerificationCode: effectiveCategory === 'WITHIN_ZONE' ? collectionVerificationCode : undefined,
       provider: 'transactpay',
       isSandbox: true,
       virtualAccount: {

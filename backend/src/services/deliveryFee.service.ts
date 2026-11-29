@@ -85,7 +85,7 @@ function ensureDataDir(): void {
   } catch {}
 }
 
-function isOfficialZone(loc: string): boolean {
+export function isOfficialZone(loc: string): boolean {
   if (!loc) return false;
   const normalized = loc.trim().toLowerCase().replace(/\s+/g, ' ');
   return OFFICIAL_UNILESA_ZONES.some(

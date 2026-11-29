@@ -265,5 +265,69 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
         'Restore Defaults'
       );
     });
+
+    it('Milestone 4: Server-side validation of delivery categories, doorstep rejection inside zones, and order recording', async () => {
+      // 1. Rejects WITHIN_ZONE without an ADP operator (doorstep inside zone is strictly forbidden)
+      const insideWithoutOp = await request(app)
+        .post('/api/v1/payments/transactpay/create-order')
+        .send({
+          email: 'customer@affyfoodbank.ng',
+          deliveryCategory: 'WITHIN_ZONE',
+          items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
+        });
+      expect(insideWithoutOp.status).toBe(400);
+      expect(insideWithoutOp.body.message || insideWithoutOp.body.error).toMatch(/Doorstep delivery is not offered inside UNILESA coverage zones/);
+
+      // 2. Rejects OUTSIDE_ZONE when an ADP operator is improperly passed
+      const outsideWithOp = await request(app)
+        .post('/api/v1/payments/transactpay/create-order')
+        .send({
+          email: 'customer@affyfoodbank.ng',
+          deliveryCategory: 'OUTSIDE_ZONE',
+          adpOperatorId: 'some-operator-id',
+          address: 'No 10, Obasanjo Way, Osogbo',
+          items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
+        });
+      expect(outsideWithOp.status).toBe(400);
+      expect(outsideWithOp.body.message || outsideWithOp.body.error).toMatch(/ADP hostel pickup is only available inside official coverage zones/);
+
+      // 3. Rejects OUTSIDE_ZONE when street address is missing
+      const outsideNoAddress = await request(app)
+        .post('/api/v1/payments/transactpay/create-order')
+        .send({
+          email: 'customer@affyfoodbank.ng',
+          deliveryCategory: 'OUTSIDE_ZONE',
+          address: '',
+          items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
+        });
+      expect(outsideNoAddress.status).toBe(400);
+      expect(outsideNoAddress.body.message || outsideNoAddress.body.error).toMatch(/valid delivery address is required/);
+
+      // 4. Accepts valid OUTSIDE_ZONE order with ₦800 delivery fee applied
+      const validOutside = await request(app)
+        .post('/api/v1/payments/transactpay/create-order')
+        .send({
+          email: 'customer@affyfoodbank.ng',
+          deliveryCategory: 'OUTSIDE_ZONE',
+          address: 'Plot 4, Ring Road, Osogbo, Osun State',
+          amountNaira: 1800, // ₦1,000 items + ₦800 outside-zone delivery
+          items: [{ productId: 'p1', name: 'Beans', quantity: 1, priceCents: 100000 }],
+        });
+      expect(validOutside.status).toBe(200);
+      expect(validOutside.body.deliveryCategory).toBe('OUTSIDE_ZONE');
+      expect(validOutside.body.deliveryFeeCents).toBe(80000); // ₦800
+
+      // 5. Rejects WITHIN_ZONE with invalid or non-existent adpOperatorId
+      const invalidOp = await request(app)
+        .post('/api/v1/payments/transactpay/create-order')
+        .send({
+          email: 'customer@affyfoodbank.ng',
+          deliveryCategory: 'WITHIN_ZONE',
+          adpOperatorId: '00000000-0000-0000-0000-000000000000',
+          items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
+        });
+      expect(invalidOp.status).toBe(400);
+      expect(invalidOp.body.message || invalidOp.body.error).toMatch(/selected ADP delivery port is not valid/);
+    });
   });
 });
