@@ -514,14 +514,14 @@ export const zonesApi = {
 export interface AdpApplicationPayload {
   coverageZoneId: string;
   fullName: string;
-  matricNumber: string;
+  matricNumber?: string;
   institution?: string;
   faculty: string;
   department: string;
   academicLevel: string;
   phone: string;
   email: string;
-  studentIdDocPath: string;
+  studentIdDocPath?: string | null;
   hostelName: string;
   hostelAddress: string;
   closestLandmark?: string;

@@ -11,14 +11,14 @@ import { BadRequestError, NotFoundError } from '../utils/errors';
 export interface SubmitAdpApplicationInput {
   coverageZoneId: string;
   fullName: string;
-  matricNumber: string;
+  matricNumber?: string;
   institution?: string;
   faculty: string;
   department: string;
   academicLevel: string;
   phone: string;
   email: string;
-  studentIdDocPath: string;
+  studentIdDocPath?: string | null;
   hostelName: string;
   hostelAddress: string;
   closestLandmark?: string;
@@ -56,17 +56,15 @@ export class AdpOperatorService {
       throw new BadRequestError('User ID is required');
     }
 
-    // 1. Validate required fields
+    // 1. Validate required fields (studentIdDocPath is OPTIONAL; matricNumber can be PENDING)
     const required = [
       'coverageZoneId',
       'fullName',
-      'matricNumber',
       'faculty',
       'department',
       'academicLevel',
       'phone',
       'email',
-      'studentIdDocPath',
       'hostelName',
       'hostelAddress',
       'bankName',
@@ -90,34 +88,39 @@ export class AdpOperatorService {
     // 2. Validate Coverage Zone is active
     await coverageZoneService.validateActiveZone(input.coverageZoneId);
 
-    // 3. Normalize matriculation number & check for active/pending duplicates
-    const normalizedMatric = this.normalizeMatric(input.matricNumber);
+    // 3. Handle matriculation number (allows PENDING for new students awaiting matric)
+    const rawMatric = (input.matricNumber || '').trim();
+    const isPendingMatric = !rawMatric || rawMatric.toUpperCase() === 'PENDING';
+    const finalMatric = isPendingMatric ? 'PENDING' : rawMatric;
+    const normalizedMatric = isPendingMatric ? `PENDING-${userId}` : this.normalizeMatric(finalMatric);
 
-    let existingAdp: any = null;
-    try {
-      existingAdp = await prisma.adpOperator.findFirst({
-        where: {
-          normalizedMatric,
-          status: { notIn: ['REJECTED'] },
-        },
-      });
-    } catch {
-      if (supabaseAdmin) {
-        const { data } = await supabaseAdmin
-          .from('AdpOperator')
-          .select('id, status')
-          .eq('normalizedMatric', normalizedMatric)
-          .neq('status', 'REJECTED')
-          .limit(1)
-          .maybeSingle();
-        existingAdp = data;
+    if (!isPendingMatric) {
+      let existingAdp: any = null;
+      try {
+        existingAdp = await prisma.adpOperator.findFirst({
+          where: {
+            normalizedMatric,
+            status: { notIn: ['REJECTED'] },
+          },
+        });
+      } catch {
+        if (supabaseAdmin) {
+          const { data } = await supabaseAdmin
+            .from('AdpOperator')
+            .select('id, status')
+            .eq('normalizedMatric', normalizedMatric)
+            .neq('status', 'REJECTED')
+            .limit(1)
+            .maybeSingle();
+          existingAdp = data;
+        }
       }
-    }
 
-    if (existingAdp) {
-      throw new BadRequestError(
-        'An active or pending application already exists for this matriculation number.'
-      );
+      if (existingAdp) {
+        throw new BadRequestError(
+          'An active or pending application already exists for this matriculation number.'
+        );
+      }
     }
 
     // Check if user already submitted an active application
@@ -178,7 +181,7 @@ export class AdpOperatorService {
       userId,
       coverageZoneId: input.coverageZoneId,
       fullName: input.fullName.trim(),
-      matricNumber: input.matricNumber.trim(),
+      matricNumber: finalMatric,
       normalizedMatric,
       institution: input.institution?.trim() || 'University of Ilesa (UNILESA)',
       faculty: input.faculty.trim(),
@@ -186,7 +189,7 @@ export class AdpOperatorService {
       academicLevel: input.academicLevel.trim(),
       phone: input.phone.trim(),
       email: input.email.trim().toLowerCase(),
-      studentIdDocPath: input.studentIdDocPath.trim(),
+      studentIdDocPath: input.studentIdDocPath ? input.studentIdDocPath.trim() : null,
       hostelName: input.hostelName.trim(),
       hostelAddress: input.hostelAddress.trim(),
       closestLandmark: input.closestLandmark?.trim() || null,
@@ -199,6 +202,9 @@ export class AdpOperatorService {
       alternativeContact: input.alternativeContact?.trim() || null,
       status: 'PENDING_REVIEW',
       studentVerificationStatus: 'PENDING',
+      studentVerificationNotes: !input.studentIdDocPath
+        ? 'No ID card uploaded - manual student verification required.'
+        : (isPendingMatric ? 'Matric pending / New student - requires manual verification' : null),
       hostelVerificationStatus: 'PENDING',
       paymentVerificationStatus,
       paymentVerificationNotes,
@@ -675,7 +681,7 @@ export class AdpOperatorService {
   async getStudentDocumentSignedUrl(operatorId: string, _officerUserId: string) {
     const operator = await this.getApplicationById(operatorId);
     if (!operator?.studentIdDocPath) {
-      throw new NotFoundError('No verification document attached to this application');
+      return null;
     }
     const { storageService } = await import('./storage.service');
     return storageService.createSignedDownloadUrl(operator.studentIdDocPath, 900);

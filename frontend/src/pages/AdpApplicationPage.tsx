@@ -164,14 +164,12 @@ export const AdpApplicationPage: React.FC = () => {
       setFormError('Please select a coverage zone.');
       return;
     }
-    if (!fullName.trim() || !matricNumber.trim() || !faculty.trim() || !department.trim()) {
+    if (!fullName.trim() || !faculty.trim() || !department.trim()) {
       setFormError('Please complete all student identity fields.');
       return;
     }
-    if (!docPath) {
-      setFormError('Please upload a clear copy of your Student ID card.');
-      return;
-    }
+    // Matriculation number is optional for new students awaiting matric assignment
+    const finalMatric = matricNumber.trim() ? matricNumber.trim() : 'PENDING';
     if (!hostelName.trim() || !hostelAddress.trim()) {
       setFormError('Please provide your hostel name and full address.');
       return;
@@ -190,14 +188,14 @@ export const AdpApplicationPage: React.FC = () => {
       const payload: AdpApplicationPayload = {
         coverageZoneId,
         fullName: fullName.trim(),
-        matricNumber: matricNumber.trim(),
+        matricNumber: finalMatric,
         institution: institution.trim(),
         faculty: faculty.trim(),
         department: department.trim(),
         academicLevel,
         phone: phone.trim(),
         email: email.trim(),
-        studentIdDocPath: docPath,
+        studentIdDocPath: docPath || null,
         hostelName: hostelName.trim(),
         hostelAddress: hostelAddress.trim(),
         closestLandmark: closestLandmark.trim() || undefined,
@@ -395,16 +393,21 @@ export const AdpApplicationPage: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Matriculation Number *
+                Matriculation Number{' '}
+                <span className="text-slate-400 font-normal normal-case">(Optional — leave blank if not yet assigned)</span>
               </label>
               <input
                 type="text"
                 value={matricNumber}
                 onChange={(e) => setMatricNumber(e.target.value)}
-                placeholder="e.g. CSC/2022/1045"
-                required
+                placeholder="e.g. CSC/2022/1045 — or leave blank"
                 className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 uppercase"
               />
+              {!matricNumber.trim() && (
+                <p className="text-xs text-amber-600 mt-1">
+                  Matric will be recorded as PENDING and must be confirmed before final approval.
+                </p>
+              )}
             </div>
 
             <div>
@@ -493,13 +496,15 @@ export const AdpApplicationPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Student ID Card Upload */}
+          {/* Student ID Card Upload — Optional for new students awaiting card issuance */}
           <div className="mt-6 pt-6 border-t border-slate-100">
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-              Upload Student ID Card (JPG, PNG, or PDF, max 5MB) *
+              Upload Student ID Card (JPG, PNG, or PDF, max 5MB){' '}
+              <span className="text-slate-400 font-normal normal-case">(Optional)</span>
             </label>
             <p className="text-xs text-slate-500 mb-3">
               Stored securely in a private access-controlled vault. Only authorized verification staff can review this document.
+              New students without a card yet may submit without uploading — your Student track will be flagged for manual verification by admin staff.
             </p>
 
             <div className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-2xl p-6 text-center transition bg-slate-50/50">
@@ -530,12 +535,17 @@ export const AdpApplicationPage: React.FC = () => {
                     <span className="text-sm font-semibold text-brand-600 hover:text-brand-700">
                       Click to choose Student ID file
                     </span>
-                    <span className="text-xs text-slate-400 mt-1">JPG, PNG, or PDF up to 5MB</span>
+                    <span className="text-xs text-slate-400 mt-1">JPG, PNG, or PDF up to 5MB · Optional</span>
                   </div>
                 )}
               </label>
             </div>
             {uploadError && <p className="text-xs text-rose-600 mt-2 font-medium">{uploadError}</p>}
+            {!docPath && !uploadingDoc && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mt-3">
+                ⚠️ No ID card uploaded — your Student Identity track will require manual verification by an admin officer before approval.
+              </p>
+            )}
           </div>
         </div>
 

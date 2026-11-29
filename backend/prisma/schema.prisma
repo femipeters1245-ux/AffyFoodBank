@@ -552,7 +552,7 @@ model AdpOperator {
   academicLevel             String   @db.VarChar(20)
   phone                     String   @db.VarChar(20)
   email                     String   @db.VarChar(150)
-  studentIdDocPath          String   @db.Text
+  studentIdDocPath          String?  @db.Text
   hostelName                String   @db.VarChar(150)
   hostelAddress             String   @db.Text
   closestLandmark           String?  @db.VarChar(150)
