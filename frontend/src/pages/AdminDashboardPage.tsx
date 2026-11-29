@@ -80,6 +80,9 @@ export interface AdminOrder {
   riderPhone: string;
   notes: string;
   createdAt: string;
+  deliveryCategory?: 'WITHIN_ZONE' | 'OUTSIDE_ZONE';
+  collectionVerificationCode?: string | null;
+  adpOperator?: any;
 }
 
 export interface DeliveryFeeSettings {
@@ -2395,8 +2398,39 @@ export const AdminDashboardPage: React.FC = () => {
                       </td>
 
                       <td className="px-6 py-4">
-                        <div className="text-slate-800 font-medium max-w-[200px] truncate">{o.deliveryAddress}</div>
-                        <div className="text-[11px] text-brand-700 font-semibold">{o.state}</div>
+                        <div className="mb-1">
+                          {o.deliveryCategory === 'WITHIN_ZONE' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black bg-purple-100 text-purple-900 border border-purple-200">
+                              <span>📍</span> ADP Hostel Pickup
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black bg-teal-100 text-teal-900 border border-teal-200">
+                              <span>🚪</span> Doorstep Courier
+                            </span>
+                          )}
+                        </div>
+                        {o.deliveryCategory === 'WITHIN_ZONE' ? (
+                          <div className="space-y-0.5">
+                            <div className="text-slate-900 font-bold max-w-[220px] truncate">
+                              {o.adpOperator?.hostelName || o.deliveryAddress}
+                            </div>
+                            <div className="text-[10px] text-slate-500 font-semibold">
+                              Zone: {o.adpOperator?.zoneName || o.state}
+                            </div>
+                            {o.collectionVerificationCode && (
+                              <div className="pt-0.5">
+                                <span className="font-mono font-bold text-brand-900 bg-brand-50 px-1.5 py-0.5 rounded text-[10px] border border-brand-200" title="Customer collection verification code">
+                                  🔑 Code: {o.collectionVerificationCode}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <div className="text-slate-800 font-medium max-w-[220px] truncate">{o.deliveryAddress}</div>
+                            <div className="text-[11px] text-brand-700 font-semibold">{o.state}</div>
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-6 py-4 font-semibold text-slate-700 max-w-[200px] truncate">
@@ -4486,18 +4520,38 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleUpdateDeliveryStatus} className="p-6 space-y-4 overflow-y-auto flex-1 text-xs">
-              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-1">
+              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-1.5">
+                <div className="flex justify-between items-center pb-1 border-b border-slate-200/60">
+                  <span className="text-slate-500 font-medium">Delivery Model:</span>
+                  {editingOrder.deliveryCategory === 'WITHIN_ZONE' ? (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-black bg-purple-100 text-purple-900 border border-purple-200">
+                      📍 WITHIN_ZONE (ADP Hostel Pickup)
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-black bg-teal-100 text-teal-900 border border-teal-200">
+                      🚪 OUTSIDE_ZONE (Doorstep Courier)
+                    </span>
+                  )}
+                </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Customer:</span>
                   <span className="font-bold text-slate-900">{editingOrder.customerName}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Destination:</span>
-                  <span className="font-semibold text-slate-800">{editingOrder.deliveryAddress}</span>
+                  <span className="font-semibold text-slate-800 text-right max-w-[260px] truncate">{editingOrder.deliveryAddress}</span>
                 </div>
+                {editingOrder.collectionVerificationCode && (
+                  <div className="flex justify-between items-center pt-1 border-t border-slate-200/60">
+                    <span className="text-slate-500 font-medium">Collection Code:</span>
+                    <span className="font-mono font-bold text-brand-900 bg-brand-50 px-2 py-0.5 rounded border border-brand-200">
+                      🔑 {editingOrder.collectionVerificationCode}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">Items:</span>
-                  <span className="font-semibold text-slate-800">{editingOrder.itemsSummary}</span>
+                  <span className="font-semibold text-slate-800 text-right max-w-[260px] truncate">{editingOrder.itemsSummary}</span>
                 </div>
               </div>
 

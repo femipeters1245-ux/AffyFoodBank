@@ -477,6 +477,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
           include: { product: true, unit: true },
         },
         delivery: true,
+        adpOperator: {
+          include: { coverageZone: true },
+        },
       },
       orderBy: { createdAt: 'desc' },
       take: 50,
@@ -542,6 +545,10 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
         const riderPhoneMatch = notes.match(/Phone:\s*([0-9\s]+)/i);
         const riderPhone = riderPhoneMatch ? riderPhoneMatch[1].trim() : '0802 888 1234';
 
+        const snapshot = (typeof o.adpSnapshot === 'object' && o.adpSnapshot !== null) ? o.adpSnapshot : {};
+        const deliveryCategory = snapshot.deliveryCategory || (o.adpOperatorId ? 'WITHIN_ZONE' : 'OUTSIDE_ZONE');
+        const collectionVerificationCode = snapshot.collectionVerificationCode || null;
+
         return {
           id: o.id,
           reference,
@@ -549,6 +556,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
           customerPhone,
           deliveryAddress,
           state,
+          deliveryCategory,
+          collectionVerificationCode,
+          adpOperator: snapshot.operator || null,
           itemsSummary,
           totalAmountCents: Number(o.totalAmountCents || 0),
           paymentChannel: (o.walletId ? 'Wallet' : 'TransactPay') as 'Wallet' | 'TransactPay',
@@ -595,6 +605,19 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
     const riderPhoneMatch = notes.match(/Phone:\s*([0-9\s]+)/i);
     const riderPhone = riderPhoneMatch ? riderPhoneMatch[1].trim() : '0802 888 1234';
 
+    const snapshot = (typeof o.adpSnapshot === 'object' && o.adpSnapshot !== null) ? o.adpSnapshot : {};
+    const deliveryCategory = snapshot.deliveryCategory || (o.adpOperatorId ? 'WITHIN_ZONE' : 'OUTSIDE_ZONE');
+    const collectionVerificationCode = snapshot.collectionVerificationCode || null;
+    const operatorInfo = snapshot.operator || (o.adpOperator ? {
+      id: o.adpOperator.id,
+      fullName: o.adpOperator.fullName,
+      phone: o.adpOperator.phone,
+      hostelName: o.adpOperator.hostelName,
+      hostelAddress: o.adpOperator.hostelAddress,
+      closestLandmark: o.adpOperator.closestLandmark,
+      zoneName: o.adpOperator.coverageZone?.name,
+    } : null);
+
     return {
       id: o.id,
       reference,
@@ -602,6 +625,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
       customerPhone,
       deliveryAddress,
       state,
+      deliveryCategory,
+      collectionVerificationCode,
+      adpOperator: operatorInfo,
       itemsSummary,
       totalAmountCents: Number(o.totalAmountCents),
       paymentChannel: (o.walletId ? 'Wallet' : 'TransactPay') as 'Wallet' | 'TransactPay',
