@@ -22,24 +22,26 @@ CREATE TABLE IF NOT EXISTS public."CoverageZone" (
 
 CREATE INDEX IF NOT EXISTS "idx_coveragezone_active" ON public."CoverageZone" ("isActive");
 
--- 2. Seed Official UNILESA Coverage Zones
+-- 2. Seed Official UNILESA Coverage Zones (Exact 13 Zones)
 INSERT INTO public."CoverageZone" ("name", "normalizedName", "targetAdpCount", "isActive")
 VALUES
-  ('Main Campus Gate / Administrative Block', 'MAIN_CAMPUS_GATE_ADMINISTRATIVE_BLOCK', 2, true),
-  ('Faculty of Science / Lecture Theatres', 'FACULTY_OF_SCIENCE_LECTURE_THEATRES', 2, true),
-  ('Faculty of Education Complex', 'FACULTY_OF_EDUCATION_COMPLEX', 2, true),
-  ('Faculty of Humanities / Arts Theatre', 'FACULTY_OF_HUMANITIES_ARTS_THEATRE', 2, true),
-  ('Faculty of Social Sciences / Management', 'FACULTY_OF_SOCIAL_SCIENCES_MANAGEMENT', 2, true),
-  ('New Academic Complex / Central Library', 'NEW_ACADEMIC_COMPLEX_CENTRAL_LIBRARY', 2, true),
-  ('University Health Centre / Sports Arena', 'UNIVERSITY_HEALTH_CENTRE_SPORTS_ARENA', 2, true),
-  ('University Male Hostel Block A & B', 'UNIVERSITY_MALE_HOSTEL_BLOCK_A_B', 2, true),
-  ('University Female Hostel Block A, B & C', 'UNIVERSITY_FEMALE_HOSTEL_BLOCK_A_B_C', 2, true),
-  ('College Road / Off-Campus Student Village', 'COLLEGE_ROAD_OFF_CAMPUS_STUDENT_VILLAGE', 2, true),
-  ('Ilesa-Akure Expressway Junction / Transit', 'ILESA_AKURE_EXPRESSWAY_JUNCTION_TRANSIT', 2, true),
-  ('Imo Quarters / Student Residential Cluster', 'IMO_QUARTERS_STUDENT_RESIDENTIAL_CLUSTER', 2, true),
-  ('Omiru / Holy Trinity Student Residential Zone', 'OMIRU_HOLY_TRINITY_STUDENT_RESIDENTIAL_ZONE', 2, true)
+  ('NNPC', 'nnpc', 2, true),
+  ('RCCG Mega', 'rccg mega', 2, true),
+  ('Pedi', 'pedi', 2, true),
+  ('Arimoro', 'arimoro', 2, true),
+  ('Ido', 'ido', 2, true),
+  ('O West', 'o west', 2, true),
+  ('Ajibade', 'ajibade', 2, true),
+  ('MichoDollar', 'michodollar', 2, true),
+  ('Campus Gate', 'campus gate', 2, true),
+  ('Olive Junction', 'olive junction', 2, true),
+  ('Imola', 'imola', 2, true),
+  ('Ibodi', 'ibodi', 2, true),
+  ('Isua', 'isua', 2, true)
 ON CONFLICT ("normalizedName") DO UPDATE
 SET "name" = EXCLUDED."name",
+    "targetAdpCount" = EXCLUDED."targetAdpCount",
+    "isActive" = EXCLUDED."isActive",
     "updatedAt" = now();
 
 -- 3. Seed AdpOperator Role if missing
