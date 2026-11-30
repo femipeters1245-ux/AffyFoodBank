@@ -477,6 +477,14 @@ export const adminApi = {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/approve`, { notes });
     return res.data?.data;
   },
+  rejectAdpOperator: async (id: string, reason: string) => {
+    const res = await apiClient.patch(`/admin/adp/applications/${id}/reject`, { reason });
+    return res.data?.data;
+  },
+  reactivateAdpOperator: async (id: string, notes?: string) => {
+    const res = await apiClient.patch(`/admin/adp/applications/${id}/reactivate`, { notes });
+    return res.data?.data;
+  },
   suspendAdpOperator: async (id: string, reason: string) => {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/suspend`, { reason });
     return res.data?.data;

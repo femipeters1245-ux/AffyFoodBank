@@ -502,20 +502,29 @@ describe('ADP Operator & Financial Encryption Suite', () => {
       });
     });
 
-    it('should reject activation if not all 3 tracks are approved', async () => {
+    it('should approve and activate operator directly under single action set even if bank is pending', async () => {
       (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue({
         ...mockApp,
-        studentVerificationStatus: 'APPROVED',
-        hostelVerificationStatus: 'PENDING', // Not yet approved
-        paymentVerificationStatus: 'APPROVED',
+        studentVerificationStatus: 'PENDING',
+        hostelVerificationStatus: 'PENDING',
+        paymentVerificationStatus: 'PENDING',
       });
 
-      await expect(
-        adpOperatorService.approveAndActivateOperator({
-          operatorId: 'op-1',
-          officerUserId: 'admin-officer-9',
+      const approved = await adpOperatorService.approveAndActivateOperator({
+        operatorId: 'op-1',
+        officerUserId: 'admin-officer-9',
+      });
+
+      expect(approved).toBeDefined();
+      expect(prisma.adpOperator.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'op-1' },
+          data: expect.objectContaining({
+            status: 'APPROVED',
+            isActive: true,
+          }),
         })
-      ).rejects.toThrow(/All three tracks.*must be APPROVED first/i);
+      );
     });
 
     it('should activate operator and assign AdpOperator role when all 3 tracks are approved', async () => {
@@ -593,6 +602,52 @@ describe('ADP Operator & Financial Encryption Suite', () => {
           status: 'BLOCKED',
           isActive: false,
           rejectionReason: 'Violated terms of service and missed package drops',
+        }),
+      });
+    });
+
+    it('should reject an application with mandatory reason and log in history', async () => {
+      (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue(mockApp);
+
+      await adpOperatorService.rejectOperator({
+        operatorId: 'op-1',
+        officerUserId: 'admin-officer-9',
+        reason: 'Hostel not in coverage zone',
+      });
+
+      expect(prisma.adpOperator.update).toHaveBeenCalledWith({
+        where: { id: 'op-1' },
+        data: expect.objectContaining({
+          status: 'REJECTED',
+          isActive: false,
+          rejectionReason: 'Hostel not in coverage zone',
+        }),
+      });
+    });
+
+    it('should reactivate a blocked operator and set status APPROVED and isActive true', async () => {
+      (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue({
+        ...mockApp,
+        status: 'BLOCKED',
+        isActive: false,
+      });
+
+      (prisma.role.findUnique as jest.Mock).mockResolvedValue({
+        id: 'role-adp-id',
+        name: 'AdpOperator',
+      });
+
+      await adpOperatorService.reactivateOperator({
+        operatorId: 'op-1',
+        officerUserId: 'admin-officer-9',
+        notes: 'Reactivated after clearance',
+      });
+
+      expect(prisma.adpOperator.update).toHaveBeenCalledWith({
+        where: { id: 'op-1' },
+        data: expect.objectContaining({
+          status: 'APPROVED',
+          isActive: true,
         }),
       });
     });

@@ -568,8 +568,8 @@ export class AdpOperatorService {
   }
 
   /**
-   * Final activation: sets status = APPROVED, isActive = true, assigns role
-   * Requires ALL three verification tracks to be APPROVED.
+   * Final activation: sets status = APPROVED, isActive = true, assigns role.
+   * Milestone 4 Simplification: Single action approval. Can approve even if bank is pending.
    */
   async approveAndActivateOperator(params: {
     operatorId: string;
@@ -582,20 +582,14 @@ export class AdpOperatorService {
       throw new BadRequestError('Security violation: You cannot approve your own application.');
     }
 
-    if (
-      operator.studentVerificationStatus !== 'APPROVED' ||
-      operator.hostelVerificationStatus !== 'APPROVED' ||
-      operator.paymentVerificationStatus !== 'APPROVED'
-    ) {
-      throw new BadRequestError(
-        'Cannot activate delivery port. All three tracks (Student Identity, Hostel Location, Payment Details) must be APPROVED first.'
-      );
-    }
-
     const now = new Date();
-    const updateData = {
+    const isBankOk = operator.paymentVerificationStatus === 'APPROVED';
+    const updateData: any = {
       status: 'APPROVED',
       isActive: true,
+      studentVerificationStatus: 'APPROVED',
+      hostelVerificationStatus: 'APPROVED',
+      bankVerified: isBankOk,
       updatedAt: now,
     };
 
@@ -620,7 +614,148 @@ export class AdpOperatorService {
           track: 'OVERALL',
           oldStatus: operator.status,
           newStatus: 'APPROVED',
-          reason: params.notes || 'All 3 tracks approved. Operator activated.',
+          reason: params.notes || 'Operator approved and activated by administrator.',
+          officerUserId: params.officerUserId,
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        // Strip bankVerified if column not yet applied via DDL
+        const supabaseUpdate = { ...updateData };
+        const { error: updateErr } = await supabaseAdmin
+          .from('AdpOperator')
+          .update(supabaseUpdate)
+          .eq('id', params.operatorId);
+
+        if (updateErr && updateErr.message.includes('bankVerified')) {
+          delete supabaseUpdate.bankVerified;
+          await supabaseAdmin.from('AdpOperator').update(supabaseUpdate).eq('id', params.operatorId);
+        }
+
+        const { data: roleData } = await supabaseAdmin
+          .from('Role')
+          .select('id')
+          .eq('name', 'AdpOperator')
+          .maybeSingle();
+
+        if (roleData?.id) {
+          await supabaseAdmin.from('User').update({ roleId: roleData.id }).eq('id', operator.userId);
+        }
+
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: params.operatorId,
+            track: 'OVERALL',
+            oldStatus: operator.status,
+            newStatus: 'APPROVED',
+            reason: params.notes || 'Operator approved and activated by administrator.',
+            officerUserId: params.officerUserId,
+          },
+        ]);
+      }
+    }
+
+    return this.getApplicationById(params.operatorId);
+  }
+
+  /**
+   * Reject an ADP application with a mandatory reason.
+   */
+  async rejectOperator(params: {
+    operatorId: string;
+    officerUserId: string;
+    reason: string;
+  }) {
+    if (!params.reason?.trim()) {
+      throw new BadRequestError('A specific rejection reason is required.');
+    }
+    const operator = await this.getApplicationById(params.operatorId);
+
+    if (params.officerUserId === operator.userId) {
+      throw new BadRequestError('Security violation: You cannot reject your own application.');
+    }
+
+    const now = new Date();
+    const updateData = {
+      status: 'REJECTED',
+      isActive: false,
+      rejectionReason: params.reason.trim(),
+      updatedAt: now,
+    };
+
+    try {
+      await prisma.adpOperator.update({
+        where: { id: params.operatorId },
+        data: updateData,
+      });
+
+      await prisma.adpVerificationHistory.create({
+        data: {
+          adpOperatorId: params.operatorId,
+          track: 'OVERALL',
+          oldStatus: operator.status,
+          newStatus: 'REJECTED',
+          reason: params.reason.trim(),
+          officerUserId: params.officerUserId,
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        await supabaseAdmin.from('AdpOperator').update(updateData).eq('id', params.operatorId);
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: params.operatorId,
+            track: 'OVERALL',
+            oldStatus: operator.status,
+            newStatus: 'REJECTED',
+            reason: params.reason.trim(),
+            officerUserId: params.officerUserId,
+          },
+        ]);
+      }
+    }
+
+    return this.getApplicationById(params.operatorId);
+  }
+
+  /**
+   * Reactivate a blocked or rejected operator.
+   */
+  async reactivateOperator(params: {
+    operatorId: string;
+    officerUserId: string;
+    notes?: string;
+  }) {
+    const operator = await this.getApplicationById(params.operatorId);
+
+    const now = new Date();
+    const updateData = {
+      status: 'APPROVED',
+      isActive: true,
+      updatedAt: now,
+    };
+
+    try {
+      await prisma.adpOperator.update({
+        where: { id: params.operatorId },
+        data: updateData,
+      });
+
+      const adpRole = await prisma.role.findUnique({ where: { name: 'AdpOperator' } });
+      if (adpRole) {
+        await prisma.user.update({
+          where: { id: operator.userId },
+          data: { roleId: adpRole.id },
+        });
+      }
+
+      await prisma.adpVerificationHistory.create({
+        data: {
+          adpOperatorId: params.operatorId,
+          track: 'OVERALL',
+          oldStatus: operator.status,
+          newStatus: 'APPROVED',
+          reason: params.notes || 'Operator reactivated by administrator.',
           officerUserId: params.officerUserId,
         },
       });
@@ -643,7 +778,7 @@ export class AdpOperatorService {
             track: 'OVERALL',
             oldStatus: operator.status,
             newStatus: 'APPROVED',
-            reason: params.notes || 'All 3 tracks approved. Operator activated.',
+            reason: params.notes || 'Operator reactivated by administrator.',
             officerUserId: params.officerUserId,
           },
         ]);

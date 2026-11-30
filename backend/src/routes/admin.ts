@@ -1078,6 +1078,60 @@ router.patch('/adp/applications/:id/approve', async (req: Request, res: Response
 });
 
 /**
+ * PATCH /api/v1/admin/adp/applications/:id/reject
+ * Reject an ADP delivery port application with mandatory reason
+ */
+router.patch('/adp/applications/:id/reject', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpOperatorService } = await import('../services/adpOperator.service');
+    const officerUserId = req.user?.sub;
+    if (!officerUserId) {
+      throw new UnauthorizedError('Officer authentication required');
+    }
+    const { reason } = req.body;
+    const updated = await adpOperatorService.rejectOperator({
+      operatorId: req.params.id,
+      officerUserId,
+      reason,
+    });
+    res.json({
+      status: 'success',
+      message: 'ADP Operator application rejected',
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/v1/admin/adp/applications/:id/reactivate
+ * Reactivate a blocked or rejected ADP delivery port
+ */
+router.patch('/adp/applications/:id/reactivate', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpOperatorService } = await import('../services/adpOperator.service');
+    const officerUserId = req.user?.sub;
+    if (!officerUserId) {
+      throw new UnauthorizedError('Officer authentication required');
+    }
+    const { notes } = req.body;
+    const updated = await adpOperatorService.reactivateOperator({
+      operatorId: req.params.id,
+      officerUserId,
+      notes,
+    });
+    res.json({
+      status: 'success',
+      message: 'ADP Operator successfully reactivated',
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * PATCH /api/v1/admin/adp/applications/:id/suspend
  * Suspend an active ADP delivery port
  */
