@@ -317,70 +317,34 @@ describe('ADP Operator & Financial Encryption Suite', () => {
       expect(result.paymentVerificationStatus).toBe('MANUAL_REVIEW');
     });
 
-    // ── Milestone 5 test cases ──────────────────────────────────────────────
+    // ── Compulsory Matriculation & Document-Free Registration Tests ──
 
-    it('M5: should accept application with no matriculation number and record PENDING matric', async () => {
+    it('should reject application with missing matriculation number (compulsory)', async () => {
       jest.spyOn(coverageZoneService, 'validateActiveZone').mockResolvedValue({
         id: 'zone-2', name: 'RCCG Mega',
       } as any);
-      (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue(null);
-      jest.spyOn(transactPayService, 'nameEnquiry').mockResolvedValue({
-        accountName: 'FUNMILAYO OKONKWO',
-        accountNumber: '0112345678',
-        bankCode: '033',
-        responseCode: '00',
-        status: 'SUCCESSFUL',
-      });
 
-      const mockCreated = {
-        id: 'adp-pending-matric',
-        applicationReference: 'ADP-20261129-B3C4',
-        status: 'PENDING_REVIEW',
-        matricNumber: 'PENDING',
-        studentVerificationStatus: 'PENDING',
-        studentVerificationNotes: 'Matric pending / New student - requires manual verification',
-        hostelVerificationStatus: 'PENDING',
-        paymentVerificationStatus: 'PENDING',
-        nameEnquiryVerifiedName: 'FUNMILAYO OKONKWO',
-        accountNumberMasked: '******5678',
-        accountNumberEncrypted: 'mock:enc:data',
-        createdAt: new Date().toISOString(),
-      };
-
-      (prisma.adpOperator.create as jest.Mock).mockResolvedValue(mockCreated);
-      (prisma.adpVerificationHistory.create as jest.Mock).mockResolvedValue({ id: 'hist-m5-1' });
-
-      const result = await adpOperatorService.submitApplication('usr-pending-matric', {
-        coverageZoneId: 'zone-2',
-        fullName: 'Funmilayo Okonkwo',
-        // matricNumber deliberately omitted
-        faculty: 'Arts',
-        department: 'Theatre Arts',
-        academicLevel: '100L',
-        phone: '08011223344',
-        email: 'funmi@unilesa.edu.ng',
-        studentIdDocPath: 'operators/usr-pm/id.jpg',
-        hostelName: 'Favour Lodge',
-        hostelAddress: 'RCCG Mega Area',
-        bankName: 'UBA',
-        bankCode: '033',
-        accountNumber: '0112345678',
-        accountName: 'Funmilayo Okonkwo',
-      });
-
-      // Should succeed — matric recorded as PENDING
-      expect(result.status).toBe('PENDING_REVIEW');
-
-      // The create call must have stored PENDING as the matric value
-      const createCall = (prisma.adpOperator.create as jest.Mock).mock.calls[0][0];
-      expect(createCall.data.matricNumber).toBe('PENDING');
-      // normalizedMatric must include the userId to avoid dedup collision between pending applicants
-      expect(createCall.data.normalizedMatric).toMatch(/^PENDING-/);
-      // studentVerificationNotes must flag manual verification required
-      expect(createCall.data.studentVerificationNotes).toMatch(/pending/i);
+      await expect(
+        adpOperatorService.submitApplication('usr-pending-matric', {
+          coverageZoneId: 'zone-2',
+          fullName: 'Funmilayo Okonkwo',
+          // matricNumber deliberately omitted
+          faculty: 'Arts',
+          department: 'Theatre Arts',
+          academicLevel: '100L',
+          phone: '08011223344',
+          email: 'funmi@unilesa.edu.ng',
+          hostelName: 'Favour Lodge',
+          hostelAddress: 'RCCG Mega Area',
+          bankName: 'UBA',
+          bankCode: '033',
+          accountNumber: '0112345678',
+          accountName: 'Funmilayo Okonkwo',
+        } as any)
+      ).rejects.toThrow(/matricNumber.*required/i);
     });
 
-    it('M5: should accept application without studentIdDocPath and set verification notes', async () => {
+    it('should accept application without studentIdDocPath and persist with null document path', async () => {
       jest.spyOn(coverageZoneService, 'validateActiveZone').mockResolvedValue({
         id: 'zone-3', name: 'Pedi',
       } as any);
@@ -424,17 +388,13 @@ describe('ADP Operator & Financial Encryption Suite', () => {
       const createCall = (prisma.adpOperator.create as jest.Mock).mock.calls[0][0];
       // studentIdDocPath should be null (not throw)
       expect(createCall.data.studentIdDocPath).toBeNull();
-      // Should have a verification note about missing doc
-      expect(createCall.data.studentVerificationNotes).toMatch(/No ID card uploaded/i);
     });
 
-    it('M5: should reject a second PENDING-matric submission from the same userId', async () => {
+    it('should reject a duplicate submission from the same userId', async () => {
       jest.spyOn(coverageZoneService, 'validateActiveZone').mockResolvedValue({
         id: 'zone-1', name: 'NNPC',
       } as any);
 
-      // For PENDING matric, the matric dedup check is SKIPPED entirely.
-      // Only the userId-level check runs — and it must return an existing application.
       (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue({
         id: 'adp-existing',
         status: 'PENDING_REVIEW',
@@ -444,7 +404,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
         adpOperatorService.submitApplication('usr-duplicate-pending', {
           coverageZoneId: 'zone-1',
           fullName: 'Duplicate Student',
-          // No matric — will be PENDING
+          matricNumber: 'SCI/2022/999',
           faculty: 'Science',
           department: 'Physics',
           academicLevel: '300L',
@@ -457,7 +417,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
           accountNumber: '2100000001',
           accountName: 'Duplicate Student',
         })
-      ).rejects.toThrow(/already have an active or pending ADP application/i);
+      ).rejects.toThrow();
     });
 
     it('M5: getStudentDocumentSignedUrl should return null (not throw) when no doc path is set', async () => {

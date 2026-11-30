@@ -99,10 +99,11 @@ export class AdpOperatorService {
       throw new BadRequestError('User ID is required');
     }
 
-    // 1. Validate required fields (studentIdDocPath is OPTIONAL; matricNumber can be PENDING)
+    // 1. Validate required fields (matricNumber is compulsory; studentIdDocPath is optional)
     const required = [
       'coverageZoneId',
       'fullName',
+      'matricNumber',
       'faculty',
       'department',
       'academicLevel',
@@ -131,39 +132,39 @@ export class AdpOperatorService {
     // 2. Validate Coverage Zone is active
     await coverageZoneService.validateActiveZone(input.coverageZoneId);
 
-    // 3. Handle matriculation number (allows PENDING for new students awaiting matric)
+    // 3. Handle compulsory matriculation number & duplicate check
     const rawMatric = (input.matricNumber || '').trim();
-    const isPendingMatric = !rawMatric || rawMatric.toUpperCase() === 'PENDING';
-    const finalMatric = isPendingMatric ? 'PENDING' : rawMatric;
-    const normalizedMatric = isPendingMatric ? `PENDING-${userId}` : this.normalizeMatric(finalMatric);
+    if (!rawMatric || rawMatric.toUpperCase() === 'PENDING') {
+      throw new BadRequestError('Matriculation number is compulsory for ADP application');
+    }
+    const finalMatric = rawMatric;
+    const normalizedMatric = this.normalizeMatric(finalMatric);
 
-    if (!isPendingMatric) {
-      let existingAdp: any = null;
-      try {
-        existingAdp = await prisma.adpOperator.findFirst({
-          where: {
-            normalizedMatric,
-            status: { notIn: ['REJECTED'] },
-          },
-        });
-      } catch {
-        if (supabaseAdmin) {
-          const { data } = await supabaseAdmin
-            .from('AdpOperator')
-            .select('id, status')
-            .eq('normalizedMatric', normalizedMatric)
-            .neq('status', 'REJECTED')
-            .limit(1)
-            .maybeSingle();
-          existingAdp = data;
-        }
+    let existingAdp: any = null;
+    try {
+      existingAdp = await prisma.adpOperator.findFirst({
+        where: {
+          normalizedMatric,
+          status: { notIn: ['REJECTED'] },
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('id, status')
+          .eq('normalizedMatric', normalizedMatric)
+          .neq('status', 'REJECTED')
+          .limit(1)
+          .maybeSingle();
+        existingAdp = data;
       }
+    }
 
-      if (existingAdp) {
-        throw new BadRequestError(
-          'An active or pending application already exists for this matriculation number.'
-        );
-      }
+    if (existingAdp) {
+      throw new BadRequestError(
+        'An active or pending application already exists for this matriculation number.'
+      );
     }
 
     // Check if user already submitted an active application
@@ -256,9 +257,7 @@ export class AdpOperatorService {
       alternativeContact: input.alternativeContact?.trim() || null,
       status: 'PENDING_REVIEW',
       studentVerificationStatus: 'PENDING',
-      studentVerificationNotes: !input.studentIdDocPath
-        ? 'No ID card uploaded - manual student verification required.'
-        : (isPendingMatric ? 'Matric pending / New student - requires manual verification' : null),
+      studentVerificationNotes: null,
       hostelVerificationStatus: 'PENDING',
       paymentVerificationStatus,
       paymentVerificationNotes,

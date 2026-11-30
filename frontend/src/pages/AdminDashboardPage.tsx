@@ -586,14 +586,16 @@ export const AdminDashboardPage: React.FC = () => {
     setSelectedApp(app);
     setSelectedDocUrl(null);
     setVerificationNotes('');
-    try {
-      setLoadingDocUrl(true);
-      const url = await adminApi.getAdpDocumentUrl(app.id);
-      setSelectedDocUrl(url);
-    } catch (e) {
-      console.warn('Could not load doc URL:', e);
-    } finally {
-      setLoadingDocUrl(false);
+    if (app.studentIdDocPath) {
+      try {
+        setLoadingDocUrl(true);
+        const url = await adminApi.getAdpDocumentUrl(app.id);
+        setSelectedDocUrl(url);
+      } catch (e) {
+        console.warn('Could not load doc URL:', e);
+      } finally {
+        setLoadingDocUrl(false);
+      }
     }
   };
 
@@ -3903,24 +3905,24 @@ export const AdminDashboardPage: React.FC = () => {
                     <div><strong>Email:</strong> {selectedApp.email}</div>
                   </div>
 
-                  {/* Document View Button */}
-                  <div className="pt-2 border-t border-slate-200">
-                    {loadingDocUrl ? (
-                      <span className="text-slate-400 text-[11px]">Loading doc...</span>
-                    ) : selectedDocUrl ? (
-                      <a
-                        href={selectedDocUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold rounded-xl text-[11px] transition"
-                      >
-                        <span>📄</span>
-                        <span>View Student ID (Signed URL)</span>
-                      </a>
-                    ) : (
-                      <span className="text-slate-400 text-[11px]">Doc link unavailable</span>
-                    )}
-                  </div>
+                  {/* Document View Button — only displayed for historical applications that have an uploaded document */}
+                  {selectedApp.studentIdDocPath && (
+                    <div className="pt-2 border-t border-slate-200">
+                      {loadingDocUrl ? (
+                        <span className="text-slate-400 text-[11px]">Loading doc...</span>
+                      ) : selectedDocUrl ? (
+                        <a
+                          href={selectedDocUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold rounded-xl text-[11px] transition"
+                        >
+                          <span>📄</span>
+                          <span>View Student ID (Signed URL)</span>
+                        </a>
+                      ) : null}
+                    </div>
+                  )}
 
                   {/* Track Actions */}
                   <div className="flex gap-1.5 pt-2">

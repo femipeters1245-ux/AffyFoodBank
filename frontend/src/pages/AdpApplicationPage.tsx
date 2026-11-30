@@ -51,12 +51,6 @@ export const AdpApplicationPage: React.FC = () => {
   const [verifyingBank, setVerifyingBank] = useState(false);
   const [bankVerifyError, setBankVerifyError] = useState<string | null>(null);
 
-  // Document Upload
-  const [docFile, setDocFile] = useState<File | null>(null);
-  const [docPath, setDocPath] = useState<string | null>(null);
-  const [uploadingDoc, setUploadingDoc] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-
   // Consent & Submission
   const [ndpaConsent, setNdpaConsent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -124,37 +118,6 @@ export const AdpApplicationPage: React.FC = () => {
     }
   };
 
-  // Handle Document Upload
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('File size exceeds the 5MB limit. Please upload a smaller document.');
-      return;
-    }
-
-    setDocFile(file);
-    setUploadError(null);
-
-    try {
-      setUploadingDoc(true);
-      const uploadInit = await adpApi.getUploadUrl(file.name);
-      if (!uploadInit?.signedUrl || !uploadInit?.path) {
-        throw new Error('Could not obtain secure upload authorization');
-      }
-
-      await adpApi.uploadDocumentDirectly(uploadInit.signedUrl, file);
-      setDocPath(uploadInit.path);
-    } catch (err: any) {
-      console.error('Document upload error:', err);
-      setUploadError(err.message || 'Failed to upload document. Please retry.');
-      setDocPath(null);
-    } finally {
-      setUploadingDoc(false);
-    }
-  };
-
   // Submit Application
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -168,8 +131,10 @@ export const AdpApplicationPage: React.FC = () => {
       setFormError('Please complete all student identity fields.');
       return;
     }
-    // Matriculation number is optional for new students awaiting matric assignment
-    const finalMatric = matricNumber.trim() ? matricNumber.trim() : 'PENDING';
+    if (!matricNumber.trim()) {
+      setFormError('Matriculation number is required.');
+      return;
+    }
     if (!hostelName.trim() || !hostelAddress.trim()) {
       setFormError('Please provide your hostel name and full address.');
       return;
@@ -188,14 +153,14 @@ export const AdpApplicationPage: React.FC = () => {
       const payload: AdpApplicationPayload = {
         coverageZoneId,
         fullName: fullName.trim(),
-        matricNumber: finalMatric,
+        matricNumber: matricNumber.trim(),
         institution: institution.trim(),
         faculty: faculty.trim(),
         department: department.trim(),
         academicLevel,
         phone: phone.trim(),
         email: email.trim(),
-        studentIdDocPath: docPath || null,
+        studentIdDocPath: null,
         hostelName: hostelName.trim(),
         hostelAddress: hostelAddress.trim(),
         closestLandmark: closestLandmark.trim() || undefined,
@@ -393,21 +358,16 @@ export const AdpApplicationPage: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Matriculation Number{' '}
-                <span className="text-slate-400 font-normal normal-case">(Optional — leave blank if not yet assigned)</span>
+                Matriculation Number *
               </label>
               <input
                 type="text"
                 value={matricNumber}
                 onChange={(e) => setMatricNumber(e.target.value)}
-                placeholder="e.g. CSC/2022/1045 — or leave blank"
+                placeholder="e.g. CSC/2022/1045"
+                required
                 className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 uppercase"
               />
-              {!matricNumber.trim() && (
-                <p className="text-xs text-amber-600 mt-1">
-                  Matric will be recorded as PENDING and must be confirmed before final approval.
-                </p>
-              )}
             </div>
 
             <div>
@@ -494,58 +454,6 @@ export const AdpApplicationPage: React.FC = () => {
                 className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             </div>
-          </div>
-
-          {/* Student ID Card Upload — Optional for new students awaiting card issuance */}
-          <div className="mt-6 pt-6 border-t border-slate-100">
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-              Upload Student ID Card (JPG, PNG, or PDF, max 5MB){' '}
-              <span className="text-slate-400 font-normal normal-case">(Optional)</span>
-            </label>
-            <p className="text-xs text-slate-500 mb-3">
-              Stored securely in a private access-controlled vault. Only authorized verification staff can review this document.
-              New students without a card yet may submit without uploading — your Student track will be flagged for manual verification by admin staff.
-            </p>
-
-            <div className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-2xl p-6 text-center transition bg-slate-50/50">
-              <input
-                type="file"
-                id="docUpload"
-                accept=".jpg,.jpeg,.png,.pdf"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-              <label htmlFor="docUpload" className="cursor-pointer block">
-                {uploadingDoc ? (
-                  <div className="flex flex-col items-center">
-                    <div className="w-8 h-8 border-3 border-brand-600 border-t-transparent rounded-full animate-spin mb-2" />
-                    <span className="text-sm font-medium text-slate-600">Encrypting & uploading document...</span>
-                  </div>
-                ) : docPath ? (
-                  <div className="flex flex-col items-center">
-                    <span className="text-3xl text-emerald-600 mb-2">✓</span>
-                    <span className="text-sm font-bold text-slate-800">{docFile?.name || 'Document Uploaded'}</span>
-                    <span className="text-xs text-emerald-600 font-semibold mt-1">
-                      Ready for verification. Click to replace.
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center">
-                    <span className="text-3xl text-slate-400 mb-2">📄</span>
-                    <span className="text-sm font-semibold text-brand-600 hover:text-brand-700">
-                      Click to choose Student ID file
-                    </span>
-                    <span className="text-xs text-slate-400 mt-1">JPG, PNG, or PDF up to 5MB · Optional</span>
-                  </div>
-                )}
-              </label>
-            </div>
-            {uploadError && <p className="text-xs text-rose-600 mt-2 font-medium">{uploadError}</p>}
-            {!docPath && !uploadingDoc && (
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mt-3">
-                ⚠️ No ID card uploaded — your Student Identity track will require manual verification by an admin officer before approval.
-              </p>
-            )}
           </div>
         </div>
 
