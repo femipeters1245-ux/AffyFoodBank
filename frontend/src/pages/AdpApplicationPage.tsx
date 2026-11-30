@@ -1,6 +1,6 @@
 // frontend/src/pages/AdpApplicationPage.tsx
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { zonesApi, adpApi, AdpApplicationPayload } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -15,7 +15,6 @@ interface BankItem {
 }
 
 export const AdpApplicationPage: React.FC = () => {
-  const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
 
   // Zones & Banks data
@@ -23,36 +22,38 @@ export const AdpApplicationPage: React.FC = () => {
   const [banks, setBanks] = useState<BankItem[]>([]);
   const [loadingInitial, setLoadingInitial] = useState(true);
 
-  // Form State
-  const [coverageZoneId, setCoverageZoneId] = useState('');
+  // Group A: Personal Information
   const [fullName, setFullName] = useState(
     user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : ''
   );
   const [matricNumber, setMatricNumber] = useState('');
-  const [institution, setInstitution] = useState('University of Ilesa (UNILESA)');
-  const [faculty, setFaculty] = useState('');
-  const [department, setDepartment] = useState('');
-  const [academicLevel, setAcademicLevel] = useState('200L');
   const [phone, setPhone] = useState(user?.phone || '');
   const [email, setEmail] = useState(user?.email || '');
 
-  // Hostel / Location
+  // Group B: Hostel Information
   const [hostelName, setHostelName] = useState('');
   const [hostelAddress, setHostelAddress] = useState('');
-  const [closestLandmark, setClosestLandmark] = useState('');
+  const [coverageZoneId, setCoverageZoneId] = useState('');
+  const [zoneSearch, setZoneSearch] = useState('');
+  const [isZoneDropdownOpen, setIsZoneDropdownOpen] = useState(false);
 
-  // Bank Info
+  // Optional Geolocation (free browser API)
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
+  const [geoLocating, setGeoLocating] = useState(false);
+  const [geoSuccess, setGeoSuccess] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+
+  // Group C: Bank Details
   const [bankCode, setBankCode] = useState('058'); // Default GTBank
   const [bankName, setBankName] = useState('Guaranty Trust Bank');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountName, setAccountName] = useState('');
-  const [alternativeContact, setAlternativeContact] = useState('');
   const [verifiedName, setVerifiedName] = useState<string | null>(null);
   const [verifyingBank, setVerifyingBank] = useState(false);
   const [bankVerifyError, setBankVerifyError] = useState<string | null>(null);
 
-  // Consent & Submission
-  const [ndpaConsent, setNdpaConsent] = useState(false);
+  // Form State
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submissionSuccess, setSubmissionSuccess] = useState<any | null>(null);
@@ -85,7 +86,22 @@ export const AdpApplicationPage: React.FC = () => {
     loadData();
   }, []);
 
-  // Update bank name when code changes
+  // Sync user info if available
+  useEffect(() => {
+    if (user) {
+      if (!fullName && (user.firstName || user.lastName)) {
+        setFullName(`${user.firstName || ''} ${user.lastName || ''}`.trim());
+      }
+      if (!email && user.email) {
+        setEmail(user.email);
+      }
+      if (!phone && user.phone) {
+        setPhone(user.phone);
+      }
+    }
+  }, [user]);
+
+  // Handle Bank Selection
   const handleBankChange = (code: string) => {
     setBankCode(code);
     const found = banks.find((b) => b.code === code);
@@ -118,57 +134,101 @@ export const AdpApplicationPage: React.FC = () => {
     }
   };
 
+  // Detect GPS Location (Free Browser API)
+  const handleDetectLocation = () => {
+    if (!navigator.geolocation) {
+      setGeoError('Geolocation is not supported by your browser.');
+      return;
+    }
+    setGeoLocating(true);
+    setGeoError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude);
+        setLongitude(pos.coords.longitude);
+        setGeoLocating(false);
+        setGeoSuccess(true);
+      },
+      (err) => {
+        console.warn('Geolocation notice:', err.message);
+        setGeoError('Could not detect location. You can still submit with your address.');
+        setGeoLocating(false);
+      },
+      { timeout: 10000, enableHighAccuracy: true }
+    );
+  };
+
   // Submit Application
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
+    // Group A Validation
+    if (!fullName.trim()) {
+      setFormError('Full name is required.');
+      return;
+    }
+    const cleanMatric = matricNumber.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanMatric) {
+      setFormError('Matriculation number is compulsory.');
+      return;
+    }
+    const cleanPhone = phone.trim().replace(/\s+/g, '');
+    if (!cleanPhone) {
+      setFormError('Phone number is required.');
+      return;
+    }
+    if (!/^(\+?234|0)[789][01]\d{8}$/.test(cleanPhone)) {
+      setFormError('Please enter a valid Nigerian mobile phone number (e.g. 08012345678).');
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
+
+    // Group B Validation
+    if (!hostelName.trim()) {
+      setFormError('Hostel name is required.');
+      return;
+    }
+    if (!hostelAddress.trim()) {
+      setFormError('Hostel address or location description is required.');
+      return;
+    }
     if (!coverageZoneId) {
-      setFormError('Please select a coverage zone.');
+      setFormError('Please select one of the 13 approved coverage zones.');
       return;
     }
-    if (!fullName.trim() || !faculty.trim() || !department.trim()) {
-      setFormError('Please complete all student identity fields.');
+
+    // Group C Validation
+    const cleanAccount = accountNumber.trim();
+    if (!cleanAccount || cleanAccount.length !== 10 || !/^\d{10}$/.test(cleanAccount)) {
+      setFormError('A valid 10-digit NUBAN bank account number is required.');
       return;
     }
-    if (!matricNumber.trim()) {
-      setFormError('Matriculation number is required.');
-      return;
-    }
-    if (!hostelName.trim() || !hostelAddress.trim()) {
-      setFormError('Please provide your hostel name and full address.');
-      return;
-    }
-    if (!accountNumber.trim() || accountNumber.trim().length !== 10) {
-      setFormError('A valid 10-digit bank account number is required.');
-      return;
-    }
-    if (!ndpaConsent) {
-      setFormError('You must acknowledge the data protection and privacy consent to proceed.');
+    if (!accountName.trim() && !verifiedName) {
+      setFormError('Account holder name is required.');
       return;
     }
 
     try {
       setSubmitting(true);
       const payload: AdpApplicationPayload = {
-        coverageZoneId,
         fullName: fullName.trim(),
-        matricNumber: matricNumber.trim(),
-        institution: institution.trim(),
-        faculty: faculty.trim(),
-        department: department.trim(),
-        academicLevel,
-        phone: phone.trim(),
-        email: email.trim(),
-        studentIdDocPath: null,
+        matricNumber: cleanMatric,
+        phone: cleanPhone,
+        email: cleanEmail,
         hostelName: hostelName.trim(),
         hostelAddress: hostelAddress.trim(),
-        closestLandmark: closestLandmark.trim() || undefined,
+        coverageZoneId,
+        latitude: latitude !== null ? latitude : undefined,
+        longitude: longitude !== null ? longitude : undefined,
         bankName,
         bankCode,
-        accountNumber: accountNumber.trim(),
-        accountName: accountName.trim() || verifiedName || fullName.trim(),
-        alternativeContact: alternativeContact.trim() || undefined,
+        accountNumber: cleanAccount,
+        accountName: (accountName.trim() || verifiedName || fullName.trim()),
       };
 
       const res = await adpApi.submitApplication(payload);
@@ -214,55 +274,48 @@ export const AdpApplicationPage: React.FC = () => {
 
   if (submissionSuccess) {
     return (
-      <div className="max-w-2xl mx-auto py-12 px-4">
+      <div className="max-w-xl mx-auto py-12 px-4">
         <div className="bg-white rounded-3xl shadow-sm border border-emerald-100 p-8 sm:p-10 text-center">
           <div className="w-20 h-20 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-6 text-3xl">
             ✓
           </div>
           <span className="inline-block px-3 py-1 bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-full uppercase tracking-wider mb-3">
-            Application Submitted
+            Application Received
           </span>
-          <h1 className="text-3xl font-black text-slate-900 mb-3">Welcome to the ADP Network!</h1>
-          <p className="text-slate-600 mb-6 max-w-md mx-auto">
-            Your delivery port application has been received and registered under application reference:
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3">
+            Application Submitted Successfully!
+          </h1>
+          <p className="text-slate-600 mb-6 text-sm max-w-md mx-auto">
+            Your delivery port application is now pending review. Save your reference code for tracking:
           </p>
 
-          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 mb-6 inline-block">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 mb-6 inline-block w-full max-w-sm">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
               Application Reference
             </span>
             <span className="text-2xl font-mono font-bold text-brand-700">
-              {submissionSuccess.applicationReference}
+              {submissionSuccess.applicationReference || 'PENDING'}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8 text-left max-w-lg mx-auto">
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-              <span className="text-xs text-slate-500 block">Student Track</span>
-              <span className="text-sm font-semibold text-amber-600">Under Review</span>
+          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-8 text-left text-xs text-emerald-900 space-y-1.5">
+            <div className="font-bold flex items-center gap-1.5">
+              <span>📋</span> What happens next?
             </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-              <span className="text-xs text-slate-500 block">Hostel Track</span>
-              <span className="text-sm font-semibold text-amber-600">Pending Inspection</span>
-            </div>
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-              <span className="text-xs text-slate-500 block">Payment Track</span>
-              <span className="text-sm font-semibold text-emerald-600">
-                {submissionSuccess.paymentVerificationStatus === 'MANUAL_REVIEW' ? 'Manual Review' : 'Verified'}
-              </span>
-            </div>
+            <div>• An admin officer will review your matriculation number and hostel location.</div>
+            <div>• Once approved, your operator dashboard will activate automatically on this account.</div>
           </div>
 
-          <div className="flex flex-col sm:flex-row justify-center gap-4">
+          <div className="flex flex-col sm:flex-row justify-center gap-3">
             <Link
               to="/adp/status"
-              className="px-6 py-3 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl shadow-sm transition"
+              className="px-6 py-3 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl shadow-sm transition text-center"
             >
-              Track Application Status
+              View Application Status
             </Link>
             <Link
               to="/"
-              className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition"
+              className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition text-center"
             >
               Return to Marketplace
             </Link>
@@ -272,17 +325,19 @@ export const AdpApplicationPage: React.FC = () => {
     );
   }
 
+  const selectedZone = zones.find((z) => z.id === coverageZoneId);
+  const filteredZones = zones.filter((z) =>
+    z.name.toLowerCase().includes(zoneSearch.toLowerCase())
+  );
+
   return (
-    <div className="max-w-3xl mx-auto py-8 px-4 sm:px-6">
+    <div className="max-w-2xl mx-auto py-8 px-4 sm:px-6">
       <div className="mb-8 text-center sm:text-left">
-        <div className="inline-flex items-center gap-2 px-3 py-1 bg-brand-50 text-brand-700 rounded-full text-xs font-bold uppercase tracking-wider mb-2">
-          <span>📍</span> UNILESA Student Delivery Network
-        </div>
-        <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-          Apply as an Affy Delivery Port (ADP)
+        <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+          Register as an Affy&apos;s Delivery Port (ADP)
         </h1>
-        <p className="text-slate-600 mt-2 text-base max-w-2xl">
-          Turn your hostel into an official food distribution hub. Receive packaged food deliveries for students in your zone, facilitate order collections, and earn verified per-collection payouts directly into your bank account.
+        <p className="text-slate-600 mt-2 text-sm leading-relaxed">
+          Earn per order delivered by hosting a pickup point at your hostel. Students in your hostel pick up from you. No startup cost, no deliveries.
         </p>
       </div>
 
@@ -293,58 +348,18 @@ export const AdpApplicationPage: React.FC = () => {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-8">
-        {/* Section 1: Coverage Zone Selection */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-sm">
-              1
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">Coverage Zone</h2>
-          </div>
-          <p className="text-xs text-slate-500 mb-4">
-            Select the official UNILESA zone where your hostel or accommodation is located.
-          </p>
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* GROUP A: Personal Information */}
+        <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200">
+          <h2 className="text-base font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <span className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-xs flex items-center justify-center font-bold">A</span>
+            Personal Information
+          </h2>
 
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-              Assigned UNILESA Zone *
-            </label>
-            {loadingInitial ? (
-              <div className="h-11 bg-slate-100 rounded-xl animate-pulse" />
-            ) : (
-              <select
-                value={coverageZoneId}
-                onChange={(e) => setCoverageZoneId(e.target.value)}
-                required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
-              >
-                {zones.map((zone) => (
-                  <option key={zone.id} value={zone.id}>
-                    {zone.name}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-        </div>
-
-        {/* Section 2: Student Identity */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-sm">
-              2
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">Student Identity & Academic Credentials</h2>
-          </div>
-          <p className="text-xs text-slate-500 mb-6">
-            All ADP operators must be currently enrolled students at UNILESA.
-          </p>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Full Legal Name *
+                Full Name *
               </label>
               <input
                 type="text"
@@ -366,119 +381,59 @@ export const AdpApplicationPage: React.FC = () => {
                 onChange={(e) => setMatricNumber(e.target.value)}
                 placeholder="e.g. CSC/2022/1045"
                 required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 uppercase"
+                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 uppercase font-mono"
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Institution
-              </label>
-              <input
-                type="text"
-                value={institution}
-                disabled
-                className="w-full h-11 px-3.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 text-sm cursor-not-allowed"
-              />
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  Phone Number *
+                </label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="08012345678"
+                  required
+                  className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Academic Level *
-              </label>
-              <select
-                value={academicLevel}
-                onChange={(e) => setAcademicLevel(e.target.value)}
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              >
-                <option value="100L">100 Level</option>
-                <option value="200L">200 Level</option>
-                <option value="300L">300 Level</option>
-                <option value="400L">400 Level</option>
-                <option value="500L">500 Level</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Faculty *
-              </label>
-              <input
-                type="text"
-                value={faculty}
-                onChange={(e) => setFaculty(e.target.value)}
-                placeholder="e.g. Faculty of Science"
-                required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Department *
-              </label>
-              <input
-                type="text"
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                placeholder="e.g. Computer Science"
-                required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Active Phone Number *
-              </label>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="080XXXXXXXX"
-                required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Student Email Address *
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="student@unilesa.edu.ng"
-                required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                  Email Address *
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="student@unilesa.edu.ng"
+                  required
+                  className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                />
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Section 3: Hostel / Delivery Port Location */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-sm">
-              3
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">Hostel & Distribution Port Location</h2>
-          </div>
-          <p className="text-xs text-slate-500 mb-6">
-            This is where student packages in your zone will be securely dropped off and collected.
-          </p>
+        {/* GROUP B: Hostel Information */}
+        <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200">
+          <h2 className="text-base font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <span className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-xs flex items-center justify-center font-bold">B</span>
+            Hostel Information
+          </h2>
 
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Hostel / Residence Name *
+                Hostel Name *
               </label>
               <input
                 type="text"
                 value={hostelName}
                 onChange={(e) => setHostelName(e.target.value)}
-                placeholder="e.g. Royal Crown Villa / Diamond Hostel"
+                placeholder="e.g. University Male Hostel Block A, or Peace Lodge"
                 required
                 className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
@@ -486,47 +441,123 @@ export const AdpApplicationPage: React.FC = () => {
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Detailed Hostel Physical Address *
+                Hostel Address or Location Description *
               </label>
               <textarea
                 value={hostelAddress}
                 onChange={(e) => setHostelAddress(e.target.value)}
-                placeholder="Include street name, house/gate number, and room/flat information..."
-                rows={3}
+                placeholder="e.g. Room 204, Block A, UNILESA Campus — opposite University Health Centre"
+                rows={2}
                 required
-                className="w-full p-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             </div>
 
+            {/* Coverage Zone: Searchable Dropdown */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Closest Recognizable Landmark
+                ADP Coverage Zone (13 UNILESA Zones) *
               </label>
-              <input
-                type="text"
-                value={closestLandmark}
-                onChange={(e) => setClosestLandmark(e.target.value)}
-                placeholder="e.g. Beside RCCG Mega church / Opposite MichoDollar gate"
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
+
+              {loadingInitial ? (
+                <div className="h-11 bg-slate-100 rounded-xl animate-pulse" />
+              ) : (
+                <div className="relative">
+                  <div
+                    onClick={() => setIsZoneDropdownOpen(!isZoneDropdownOpen)}
+                    className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm flex items-center justify-between cursor-pointer hover:border-slate-400"
+                  >
+                    <span className="font-medium text-slate-800">
+                      {selectedZone ? selectedZone.name : 'Select a zone...'}
+                    </span>
+                    <span className="text-slate-400 text-xs">▼</span>
+                  </div>
+
+                  {isZoneDropdownOpen && (
+                    <div className="absolute z-20 top-12 left-0 right-0 bg-white border border-slate-200 rounded-2xl shadow-lg p-2 max-h-60 overflow-y-auto">
+                      <input
+                        type="text"
+                        value={zoneSearch}
+                        onChange={(e) => setZoneSearch(e.target.value)}
+                        placeholder="Search zones (e.g. Campus Gate, NNPC)..."
+                        className="w-full h-9 px-3 bg-slate-50 border border-slate-200 rounded-lg text-xs mb-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        autoFocus
+                      />
+                      <div className="space-y-0.5">
+                        {filteredZones.map((zone) => (
+                          <div
+                            key={zone.id}
+                            onClick={() => {
+                              setCoverageZoneId(zone.id);
+                              setIsZoneDropdownOpen(false);
+                              setZoneSearch('');
+                            }}
+                            className={`px-3 py-2 rounded-lg text-xs font-medium cursor-pointer transition flex items-center justify-between ${
+                              zone.id === coverageZoneId
+                                ? 'bg-brand-50 text-brand-700 font-bold'
+                                : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{zone.name}</span>
+                            {zone.id === coverageZoneId && <span>✓</span>}
+                          </div>
+                        ))}
+                        {filteredZones.length === 0 && (
+                          <div className="px-3 py-2 text-xs text-slate-400 text-center">
+                            No zone matching &quot;{zoneSearch}&quot;
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Optional Geolocation / GPS Pin */}
+            <div className="pt-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-xs font-semibold text-slate-700 block">Hostel GPS Pin</span>
+                  <span className="text-[11px] text-slate-400">Optional · Helps drivers pinpoint your exact location</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={geoLocating}
+                  onClick={handleDetectLocation}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 rounded-xl text-xs font-medium transition inline-flex items-center gap-1.5"
+                >
+                  {geoLocating ? (
+                    <>
+                      <div className="w-3 h-3 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
+                      <span>Detecting...</span>
+                    </>
+                  ) : geoSuccess ? (
+                    <span className="text-emerald-600 font-bold">✓ Location Set</span>
+                  ) : (
+                    <>
+                      <span>📍</span>
+                      <span>Use My Location</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              {geoError && <p className="text-[11px] text-amber-600 mt-1">{geoError}</p>}
+              {geoSuccess && latitude && longitude && (
+                <p className="text-[11px] text-slate-400 mt-1 font-mono">
+                  Coordinates: {latitude.toFixed(5)}, {longitude.toFixed(5)}
+                </p>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Section 4: Bank Details for Earnings */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-8 h-8 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-sm">
-              4
-            </div>
-            <h2 className="text-xl font-bold text-slate-800">Earnings & Payout Bank Account</h2>
-          </div>
-          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl mb-6 flex items-start gap-3">
-            <span className="text-lg">🔒</span>
-            <p className="text-xs text-emerald-900 leading-relaxed">
-              <strong>Bank-grade Encryption:</strong> Your bank account number is encrypted at rest using AES-256-GCM. We never collect or request ATM PINs, BVN, or OTP passwords. Payouts are made directly via TransactPay verified bank transfer.
-            </p>
-          </div>
+        {/* GROUP C: Bank Details */}
+        <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-slate-200">
+          <h2 className="text-base font-bold text-slate-800 mb-4 flex items-center gap-2">
+            <span className="w-6 h-6 rounded-full bg-brand-100 text-brand-700 text-xs flex items-center justify-center font-bold">C</span>
+            Bank Details (Compensation Payouts)
+          </h2>
 
           <div className="space-y-4">
             <div>
@@ -536,6 +567,7 @@ export const AdpApplicationPage: React.FC = () => {
               <select
                 value={bankCode}
                 onChange={(e) => handleBankChange(e.target.value)}
+                required
                 className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
                 {banks.map((b) => (
@@ -546,50 +578,41 @@ export const AdpApplicationPage: React.FC = () => {
               </select>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                  10-Digit NUBAN Account Number *
-                </label>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                Account Number (10-Digit NUBAN) *
+              </label>
+              <div className="flex gap-2">
                 <input
                   type="text"
                   maxLength={10}
                   value={accountNumber}
                   onChange={(e) => {
-                    setAccountNumber(e.target.value.replace(/\D/g, ''));
+                    const clean = e.target.value.replace(/\D/g, '').slice(0, 10);
+                    setAccountNumber(clean);
                     setVerifiedName(null);
                     setBankVerifyError(null);
                   }}
                   placeholder="0123456789"
                   required
-                  className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono text-base"
+                  className="flex-1 h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono tracking-wider"
                 />
-              </div>
-
-              <div>
                 <button
                   type="button"
-                  onClick={handleVerifyBank}
                   disabled={verifyingBank || accountNumber.length !== 10}
-                  className="w-full h-11 bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white font-medium text-xs rounded-xl transition flex items-center justify-center gap-1.5"
+                  onClick={handleVerifyBank}
+                  className="px-4 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-700 font-bold text-xs rounded-xl transition"
                 >
-                  {verifyingBank ? 'Checking...' : '🔍 Verify Account'}
+                  {verifyingBank ? 'Checking...' : 'Verify'}
                 </button>
               </div>
+              {bankVerifyError && <p className="text-xs text-rose-600 mt-1.5">{bankVerifyError}</p>}
+              {verifiedName && (
+                <div className="mt-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-1.5 font-medium">
+                  <span>✓</span> Verified Beneficiary: <strong>{verifiedName}</strong>
+                </div>
+              )}
             </div>
-
-            {verifiedName && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-emerald-800 text-xs font-semibold">
-                <span>✓</span>
-                <span>Verified Account Beneficiary: <strong>{verifiedName}</strong></span>
-              </div>
-            )}
-
-            {bankVerifyError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-medium">
-                ⚠️ {bankVerifyError}
-              </div>
-            )}
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
@@ -597,57 +620,28 @@ export const AdpApplicationPage: React.FC = () => {
               </label>
               <input
                 type="text"
-                value={accountName || verifiedName || ''}
+                value={accountName}
                 onChange={(e) => setAccountName(e.target.value)}
-                placeholder="Matches bank record"
+                placeholder="As it appears on your bank account"
                 required
-                className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-                Alternative Emergency Contact (Phone / WhatsApp)
-              </label>
-              <input
-                type="tel"
-                value={alternativeContact}
-                onChange={(e) => setAlternativeContact(e.target.value)}
-                placeholder="Optional backup phone number"
                 className="w-full h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
             </div>
           </div>
         </div>
 
-        {/* Section 5: NDPA Data Protection Notice & Consent */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-800 mb-2">
-            Nigeria Data Protection Act (NDPA) Consent
-          </h3>
-          <p className="text-xs text-slate-600 leading-relaxed mb-4">
-            In compliance with the Nigeria Data Protection Act (NDPA 2023), AffyFoodBank strictly collects and processes your student credentials, hostel details, and banking information solely for delivery partner vetting, order assignment, and automated compensation disbursements. Sensitive financial details are encrypted at rest with AES-256-GCM. You retain full rights to request updates or deletion of your records upon cessation of your delivery partnership.
+        {/* NDPA Privacy Notice */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-[11px] text-slate-600 leading-relaxed">
+          <p>
+            <strong>Data Protection Notice:</strong> In compliance with the Nigeria Data Protection Act (NDPA 2023), your personal, hostel, and banking credentials are collected solely for delivery port partner vetting, order assignment, and automated compensation disbursements. Sensitive bank details are encrypted at rest with AES-256-GCM. Records are securely retained in compliance with statutory financial retention guidelines.
           </p>
-
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={ndpaConsent}
-              onChange={(e) => setNdpaConsent(e.target.checked)}
-              required
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
-            />
-            <span className="text-xs text-slate-800 font-medium">
-              I agree to the collection, verification, and processing of my student and banking credentials for ADP delivery port operations. *
-            </span>
-          </label>
         </div>
 
-        {/* Submit Button */}
+        {/* Primary Submit Button */}
         <div>
           <button
             type="submit"
-            disabled={submitting || !ndpaConsent}
+            disabled={submitting}
             className="w-full py-4 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white font-bold text-base rounded-2xl shadow-md transition flex items-center justify-center gap-2"
           >
             {submitting ? (
@@ -656,7 +650,7 @@ export const AdpApplicationPage: React.FC = () => {
                 <span>Submitting Application...</span>
               </>
             ) : (
-              <span>Submit Delivery Port Application</span>
+              <span>SUBMIT ADP APPLICATION</span>
             )}
           </button>
         </div>

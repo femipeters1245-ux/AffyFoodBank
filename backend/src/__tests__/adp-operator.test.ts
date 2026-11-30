@@ -184,7 +184,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
       (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValueOnce({
         id: 'adp-existing',
         matricNumber: 'CSC/2022/100',
-        status: 'PENDING_REVIEW',
+        status: 'PENDING',
       });
 
       await expect(
@@ -232,7 +232,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
       const mockCreated = {
         id: 'new-adp-uuid',
         applicationReference: 'ADP-20261127-F1E2',
-        status: 'PENDING_REVIEW',
+        status: 'PENDING',
         studentVerificationStatus: 'PENDING',
         hostelVerificationStatus: 'PENDING',
         paymentVerificationStatus: 'PENDING',
@@ -264,7 +264,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
       });
 
       expect(result.applicationReference).toBe('ADP-20261127-F1E2');
-      expect(result.status).toBe('PENDING_REVIEW');
+      expect(result.status).toBe('PENDING');
       expect(result.nameEnquiryVerifiedName).toBe('ADEKUNLE GOLD');
       expect(result.accountNumberMasked).toBe('******6789');
       // Ensure encrypted account number is NEVER leaked in response
@@ -276,7 +276,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
           adpOperatorId: 'new-adp-uuid',
           track: 'OVERALL',
           oldStatus: 'NONE',
-          newStatus: 'PENDING_REVIEW',
+          newStatus: 'PENDING',
         }),
       });
     });
@@ -383,7 +383,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
         accountName: 'Ibrahim Musa',
       });
 
-      expect(result.status).toBe('PENDING_REVIEW');
+      expect(result.status).toBe('PENDING');
 
       const createCall = (prisma.adpOperator.create as jest.Mock).mock.calls[0][0];
       // studentIdDocPath should be null (not throw)
@@ -397,7 +397,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
 
       (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValue({
         id: 'adp-existing',
-        status: 'PENDING_REVIEW',
+        status: 'PENDING',
       });
 
       await expect(
@@ -426,7 +426,7 @@ describe('ADP Operator & Financial Encryption Suite', () => {
         userId: 'usr-no-doc-2',
         studentIdDocPath: null,   // null — no document uploaded
         applicationReference: 'ADP-20261129-X0Y0',
-        status: 'PENDING_REVIEW',
+        status: 'PENDING',
         studentVerificationStatus: 'PENDING',
         hostelVerificationStatus: 'PENDING',
         paymentVerificationStatus: 'PENDING',

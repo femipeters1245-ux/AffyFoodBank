@@ -522,21 +522,23 @@ export const zonesApi = {
 export interface AdpApplicationPayload {
   coverageZoneId: string;
   fullName: string;
-  matricNumber?: string;
-  institution?: string;
-  faculty: string;
-  department: string;
-  academicLevel: string;
+  matricNumber: string;
   phone: string;
   email: string;
-  studentIdDocPath?: string | null;
   hostelName: string;
   hostelAddress: string;
-  closestLandmark?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   bankName: string;
   bankCode: string;
   accountNumber: string;
   accountName: string;
+  institution?: string;
+  faculty?: string;
+  department?: string;
+  academicLevel?: string;
+  studentIdDocPath?: string | null;
+  closestLandmark?: string;
   alternativeContact?: string;
 }
 

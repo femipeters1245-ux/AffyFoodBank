@@ -11,21 +11,24 @@ import { BadRequestError, NotFoundError, ForbiddenError } from '../utils/errors'
 export interface SubmitAdpApplicationInput {
   coverageZoneId: string;
   fullName: string;
-  matricNumber?: string;
-  institution?: string;
-  faculty: string;
-  department: string;
-  academicLevel: string;
+  matricNumber: string;
   phone: string;
   email: string;
-  studentIdDocPath?: string | null;
   hostelName: string;
   hostelAddress: string;
-  closestLandmark?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   bankName: string;
   bankCode: string;
   accountNumber: string;
   accountName: string;
+  // Optional / deprecated fields
+  institution?: string;
+  faculty?: string;
+  department?: string;
+  academicLevel?: string;
+  studentIdDocPath?: string | null;
+  closestLandmark?: string;
   alternativeContact?: string;
 }
 
@@ -99,14 +102,11 @@ export class AdpOperatorService {
       throw new BadRequestError('User ID is required');
     }
 
-    // 1. Validate required fields (matricNumber is compulsory; studentIdDocPath is optional)
+    // 1. Validate required fields (11 essential registration fields)
     const required = [
       'coverageZoneId',
       'fullName',
       'matricNumber',
-      'faculty',
-      'department',
-      'academicLevel',
       'phone',
       'email',
       'hostelName',
@@ -118,9 +118,22 @@ export class AdpOperatorService {
     ];
 
     for (const field of required) {
-      if (!input[field as keyof SubmitAdpApplicationInput]) {
+      const val = input[field as keyof SubmitAdpApplicationInput];
+      if (!val || (typeof val === 'string' && !val.trim())) {
         throw new BadRequestError(`Field '${field}' is required for ADP application`);
       }
+    }
+
+    // Validate phone number format (standard Nigerian mobile)
+    const cleanPhone = input.phone.trim().replace(/\s+/g, '');
+    if (!/^(\+?234|0)[789][01]\d{8}$/.test(cleanPhone)) {
+      throw new BadRequestError('Please enter a valid Nigerian mobile phone number (e.g. 08012345678)');
+    }
+
+    // Validate email format
+    const cleanEmail = input.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new BadRequestError('Please enter a valid email address');
     }
 
     // Validate account number format (10-digit NUBAN)
@@ -238,10 +251,6 @@ export class AdpOperatorService {
       fullName: input.fullName.trim(),
       matricNumber: finalMatric,
       normalizedMatric,
-      institution: input.institution?.trim() || 'University of Ilesa (UNILESA)',
-      faculty: input.faculty.trim(),
-      department: input.department.trim(),
-      academicLevel: input.academicLevel.trim(),
       phone: input.phone.trim(),
       email: input.email.trim().toLowerCase(),
       studentIdDocPath: input.studentIdDocPath ? input.studentIdDocPath.trim() : null,
@@ -255,13 +264,19 @@ export class AdpOperatorService {
       accountName: input.accountName.trim(),
       nameEnquiryVerifiedName: verifiedAccountName,
       alternativeContact: input.alternativeContact?.trim() || null,
-      status: 'PENDING_REVIEW',
+      status: 'PENDING',
       studentVerificationStatus: 'PENDING',
       studentVerificationNotes: null,
       hostelVerificationStatus: 'PENDING',
       paymentVerificationStatus,
       paymentVerificationNotes,
       isActive: false,
+      latitude: input.latitude !== undefined && input.latitude !== null ? Number(input.latitude) : null,
+      longitude: input.longitude !== undefined && input.longitude !== null ? Number(input.longitude) : null,
+      faculty: input.faculty?.trim() || 'General',
+      department: input.department?.trim() || 'General',
+      academicLevel: input.academicLevel?.trim() || '100L',
+      institution: input.institution?.trim() || 'University of Ilesa (UNILESA)',
     };
 
     let createdRecord: any = null;
@@ -277,8 +292,8 @@ export class AdpOperatorService {
           adpOperatorId: createdRecord.id,
           track: 'OVERALL',
           oldStatus: 'NONE',
-          newStatus: 'PENDING_REVIEW',
-          reason: 'Initial student application submission',
+          newStatus: 'PENDING',
+          reason: 'Initial delivery port application submission',
         },
       });
     } catch (dbErr: any) {
@@ -286,11 +301,25 @@ export class AdpOperatorService {
       if (!supabaseAdmin) {
         throw new Error('Database service unavailable: ' + dbErr.message);
       }
-      const { data, error } = await supabaseAdmin
+      let insertPayload: any = { ...adpRecord };
+      let { data, error } = await supabaseAdmin
         .from('AdpOperator')
-        .insert([adpRecord])
+        .insert([insertPayload])
         .select()
         .single();
+
+      // Zero-downtime tolerance if latitude/longitude columns are not yet applied via DDL
+      if (error && error.message && error.message.includes('latitude')) {
+        delete insertPayload.latitude;
+        delete insertPayload.longitude;
+        const retryRes = await supabaseAdmin
+          .from('AdpOperator')
+          .insert([insertPayload])
+          .select()
+          .single();
+        data = retryRes.data;
+        error = retryRes.error;
+      }
 
       if (error || !data) {
         logger.error('[AdpOperatorService] Supabase insert failed:', error);
@@ -305,8 +334,8 @@ export class AdpOperatorService {
           adpOperatorId: createdRecord.id,
           track: 'OVERALL',
           oldStatus: 'NONE',
-          newStatus: 'PENDING_REVIEW',
-          reason: 'Initial student application submission',
+          newStatus: 'PENDING',
+          reason: 'Initial delivery port application submission',
         },
       ]);
     }
