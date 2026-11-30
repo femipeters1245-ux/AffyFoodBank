@@ -4,6 +4,46 @@ import { Link } from 'react-router-dom';
 import { adpApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
+// Operator-facing 5 standard statuses (Milestone 5)
+type OperatorOrderStatus = 'Order Assigned' | 'In Transit' | 'Arrived at ADP' | 'Ready for Collection' | 'Collected';
+
+const getOperatorOrderStatus = (order: any): { status: OperatorOrderStatus; colorClass: string; badge: string } => {
+  const statusStr = (order.deliveryStatus || order.status || '').toUpperCase();
+  if (statusStr === 'DELIVERED' || statusStr === 'COLLECTED') {
+    return {
+      status: 'Collected',
+      colorClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+      badge: '✓ Collected'
+    };
+  }
+  if (statusStr === 'READY_FOR_PICKUP' || statusStr === 'READY_FOR_COLLECTION') {
+    return {
+      status: 'Ready for Collection',
+      colorClass: 'bg-blue-100 text-blue-800 border-blue-200',
+      badge: '📦 Ready for Collection'
+    };
+  }
+  if (statusStr === 'ARRIVED' || statusStr === 'ARRIVED_AT_ADP') {
+    return {
+      status: 'Arrived at ADP',
+      colorClass: 'bg-purple-100 text-purple-800 border-purple-200',
+      badge: '🏠 Arrived at ADP'
+    };
+  }
+  if (statusStr === 'IN_TRANSIT' || statusStr === 'DISPATCHED' || statusStr === 'ON_THE_WAY') {
+    return {
+      status: 'In Transit',
+      colorClass: 'bg-sky-100 text-sky-800 border-sky-200',
+      badge: '🚚 In Transit'
+    };
+  }
+  return {
+    status: 'Order Assigned',
+    colorClass: 'bg-amber-100 text-amber-800 border-amber-200',
+    badge: '📋 Order Assigned'
+  };
+};
+
 export const AdpDashboardPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
   const [dashboardData, setDashboardData] = useState<any | null>(null);
@@ -318,46 +358,47 @@ export const AdpDashboardPage: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-3">
-                {assignedOrders.map((order: any) => (
-                  <div
-                    key={order.id}
-                    className="p-4 bg-slate-50/70 hover:bg-slate-50 rounded-2xl border border-slate-100 transition flex flex-col sm:flex-row justify-between sm:items-center gap-3 text-xs"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-800">{order.reference}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            order.status === 'DELIVERED'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {order.status === 'DELIVERED' ? '✓ Collected' : '⏳ Awaiting Pickup'}
-                        </span>
-                      </div>
-                      <p className="text-slate-600 font-semibold mt-1">
-                        Recipient: {order.customerName || 'Student'} ({order.customerPhone || 'N/A'})
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        Total: ₦{((order.totalAmountCents || 0) / 100).toLocaleString()} • {new Date(order.createdAt).toLocaleDateString('en-GB')}
-                      </p>
-                    </div>
+                {assignedOrders.map((order: any) => {
+                  const statusInfo = getOperatorOrderStatus(order);
+                  const isCollected = statusInfo.status === 'Collected';
 
-                    {order.status !== 'DELIVERED' && (
+                  return (
+                    <div
+                      key={order.id}
+                      className="p-4 bg-slate-50/70 hover:bg-slate-50 rounded-2xl border border-slate-100 transition flex flex-col sm:flex-row justify-between sm:items-center gap-3 text-xs"
+                    >
                       <div>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenPickupModal(order)}
-                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition shadow-2xs flex items-center gap-1.5"
-                        >
-                          <span>🔑</span>
-                          <span>Verify &amp; Confirm Pickup</span>
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-slate-800">{order.reference}</span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${statusInfo.colorClass}`}
+                          >
+                            {statusInfo.badge}
+                          </span>
+                        </div>
+                        <p className="text-slate-600 font-semibold mt-1">
+                          Recipient: {order.customerName || 'Student'} ({order.customerPhone || 'N/A'})
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Total: ₦{((order.totalAmountCents || 0) / 100).toLocaleString()} • {new Date(order.createdAt).toLocaleDateString('en-GB')}
+                        </p>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {!isCollected && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPickupModal(order)}
+                            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition shadow-2xs flex items-center gap-1.5"
+                          >
+                            <span>🔑</span>
+                            <span>Verify 6-Digit Code</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
