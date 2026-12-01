@@ -770,10 +770,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [savingRate, setSavingRate] = useState(false);
 
   const [adpEarnings, setAdpEarnings] = useState<any[]>([]);
+  const [adpPayoutBatches, setAdpPayoutBatches] = useState<any[]>([]);
   const [adpEarningsLoading, setAdpEarningsLoading] = useState(false);
   const [adpEarningFilterStatus, setAdpEarningFilterStatus] = useState<string>('ALL');
   const [selectedEarningIds, setSelectedEarningIds] = useState<string[]>([]);
   const [isProcessingPayout, setIsProcessingPayout] = useState(false);
+  const [verifyingBatchId, setVerifyingBatchId] = useState<string | null>(null);
 
   const loadAdpRates = useCallback(async () => {
     try {
@@ -814,14 +816,35 @@ export const AdminDashboardPage: React.FC = () => {
       setAdpEarningsLoading(true);
       const params: any = {};
       if (adpEarningFilterStatus !== 'ALL') params.status = adpEarningFilterStatus;
-      const data = await adminApi.listAdpEarnings(params);
+      const [data, batches] = await Promise.all([
+        adminApi.listAdpEarnings(params),
+        adminApi.listAdpPayoutBatches().catch(() => []),
+      ]);
       setAdpEarnings(data || []);
+      setAdpPayoutBatches(batches || []);
     } catch (e) {
       console.warn('[Admin] Could not load earnings:', e);
     } finally {
       setAdpEarningsLoading(false);
     }
   }, [adpEarningFilterStatus]);
+
+  const handleApproveBankManually = async (operatorId: string, notes?: string) => {
+    if (!confirm('Confirm that this operator’s bank account details have been verified by Finance for payouts?')) return;
+    try {
+      setIsReverifyingBank(true);
+      const updated = await adminApi.approveAdpBankManually(operatorId, notes);
+      if (selectedApp && selectedApp.id === operatorId) {
+        setSelectedApp(updated);
+      }
+      showToast('✓ Operator bank account verified by Finance!');
+      await Promise.all([loadAdpApplications(), loadAdpEarnings()]);
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Bank approval failed');
+    } finally {
+      setIsReverifyingBank(false);
+    }
+  };
 
   const handleBatchPayout = async (operatorId: string, channel: 'TRANSACTPAY' | 'MANUAL') => {
     const unbatchedForOperator = adpEarnings.filter(
@@ -831,8 +854,15 @@ export const AdminDashboardPage: React.FC = () => {
       alert('No unbatched earnings available for this operator.');
       return;
     }
+    const operator = unbatchedForOperator[0]?.adpOperator;
+    const isBankOk = operator?.bankVerified === true || operator?.paymentVerificationStatus === 'APPROVED';
+    if (!isBankOk) {
+      alert('Operator bank details must be verified by Finance before initiating a payout.');
+      return;
+    }
+
     const totalNaira = unbatchedForOperator.reduce((sum, e) => sum + Number(e.amountCents || 0), 0) / 100;
-    if (!confirm(`Initiate payout of ₦${totalNaira.toLocaleString('en-NG', { minimumFractionDigits: 2 })} to ${unbatchedForOperator[0]?.adpOperator?.fullName} via ${channel}?`)) return;
+    if (!confirm(`Initiate payout of ₦${totalNaira.toLocaleString('en-NG', { minimumFractionDigits: 2 })} to ${operator?.fullName} via ${channel}?`)) return;
 
     try {
       setIsProcessingPayout(true);
@@ -841,13 +871,26 @@ export const AdminDashboardPage: React.FC = () => {
         earningIds: unbatchedForOperator.map((e) => e.id),
         channel,
       });
-      await adminApi.executeAdpPayoutBatch(batch.id);
-      showToast(`✓ Payout batch initiated for ${unbatchedForOperator[0]?.adpOperator?.fullName}!`);
+      const execRes = await adminApi.executeAdpPayoutBatch(batch.id);
+      showToast(execRes?.message || `✓ Payout batch initiated for ${operator?.fullName}!`);
       await loadAdpEarnings();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Payout initiation failed');
     } finally {
       setIsProcessingPayout(false);
+    }
+  };
+
+  const handleVerifyPayoutBatch = async (batchId: string) => {
+    try {
+      setVerifyingBatchId(batchId);
+      const res = await adminApi.verifyAdpPayoutBatch(batchId);
+      showToast(res?.message || 'Payout status refreshed', res?.batchStatus === 'FAILED' ? 'error' : 'success');
+      await loadAdpEarnings();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Payout requery failed');
+    } finally {
+      setVerifyingBatchId(null);
     }
   };
 
@@ -3740,6 +3783,7 @@ export const AdminDashboardPage: React.FC = () => {
                     );
                     const operator = opEarnings[0]?.adpOperator;
                     const totalCents = opEarnings.reduce((sum, e) => sum + Number(e.amountCents || 0), 0);
+                    const isBankVerified = operator?.bankVerified === true || operator?.paymentVerificationStatus === 'APPROVED';
 
                     return (
                       <tr key={operatorId} className="hover:bg-slate-50/70">
@@ -3756,8 +3800,19 @@ export const AdminDashboardPage: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3.5">
-                          {operator?.bankName} ({operator?.accountNumberMasked})
-                          <span className="block text-[10px] text-emerald-700 font-semibold">
+                          <div className="flex items-center gap-1.5">
+                            <span>{operator?.bankName} ({operator?.accountNumberMasked})</span>
+                            {isBankVerified ? (
+                              <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[9px] font-bold">
+                                ✓ Verified
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[9px] font-bold">
+                                ⚠️ Pending Finance
+                              </span>
+                            )}
+                          </div>
+                          <span className="block text-[10px] text-emerald-700 font-semibold mt-0.5">
                             {operator?.nameEnquiryVerifiedName || operator?.accountName}
                           </span>
                         </td>
@@ -3768,22 +3823,36 @@ export const AdminDashboardPage: React.FC = () => {
                           ₦{(totalCents / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </td>
                         <td className="px-4 py-3.5 text-right space-x-2">
-                          <button
-                            type="button"
-                            disabled={isProcessingPayout}
-                            onClick={() => handleBatchPayout(operatorId, 'TRANSACTPAY')}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
-                          >
-                            ⚡ TransactPay
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isProcessingPayout}
-                            onClick={() => handleBatchPayout(operatorId, 'MANUAL')}
-                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs transition"
-                          >
-                            🏦 Manual
-                          </button>
+                          {!isBankVerified ? (
+                            <button
+                              type="button"
+                              disabled={isReverifyingBank}
+                              onClick={() => handleApproveBankManually(operatorId)}
+                              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
+                              title="Verify bank details before initiating payout"
+                            >
+                              ✓ Verify Bank (Finance)
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isProcessingPayout}
+                                onClick={() => handleBatchPayout(operatorId, 'TRANSACTPAY')}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
+                              >
+                                ⚡ TransactPay
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isProcessingPayout}
+                                onClick={() => handleBatchPayout(operatorId, 'MANUAL')}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs transition"
+                              >
+                                🏦 Manual
+                              </button>
+                            </>
+                          )}
                         </td>
                       </tr>
                     );
@@ -3792,6 +3861,92 @@ export const AdminDashboardPage: React.FC = () => {
                     <tr>
                       <td colSpan={6} className="text-center py-6 text-slate-400">
                         No pending unpaid operator earnings right now. All verified collections are up to date.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Payout Batches & TransactPay Requery Verification */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Payout Batches &amp; Settlement Verification</h3>
+                <p className="text-[11px] text-slate-500">
+                  TransactPay payouts queued with code 00 stay Pending until verified via Requery before marking earnings Paid.
+                </p>
+              </div>
+              <span className="text-xs font-bold text-slate-500">{adpPayoutBatches.length} Batches</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-100">
+                  <tr>
+                    <th className="px-4 py-3">Batch Reference</th>
+                    <th className="px-4 py-3">Operator</th>
+                    <th className="px-4 py-3">Channel</th>
+                    <th className="px-4 py-3 text-center">Items</th>
+                    <th className="px-4 py-3 text-right">Amount (₦)</th>
+                    <th className="px-4 py-3 text-center">Status</th>
+                    <th className="px-4 py-3 text-right">Verification</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {adpPayoutBatches.map((batch) => (
+                    <tr key={batch.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3">
+                        <span className="font-mono font-bold text-slate-800 block">{batch.batchReference}</span>
+                        <span className="text-[10px] text-slate-400 font-mono block">{batch.clientReference}</span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="font-bold text-slate-900 block">{batch.adpOperator?.fullName || 'Operator'}</span>
+                        <span className="text-[10px] text-slate-400 block">{batch.adpOperator?.hostelName}</span>
+                      </td>
+                      <td className="px-4 py-3 font-semibold">{batch.channel}</td>
+                      <td className="px-4 py-3 text-center font-bold">{batch.earningsCount}</td>
+                      <td className="px-4 py-3 text-right font-black text-emerald-700">
+                        ₦{(Number(batch.totalAmountCents || 0) / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            batch.status === 'SUCCESSFUL'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : batch.status === 'FAILED'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {batch.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {batch.status === 'PENDING' && batch.channel === 'TRANSACTPAY' ? (
+                          <button
+                            type="button"
+                            disabled={verifyingBatchId === batch.id}
+                            onClick={() => handleVerifyPayoutBatch(batch.id)}
+                            className="px-3 py-1 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white font-bold rounded-lg text-[11px] transition"
+                          >
+                            {verifyingBatchId === batch.id ? 'Requerying...' : '🔍 Verify Requery'}
+                          </button>
+                        ) : batch.paidAt ? (
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(batch.paidAt).toLocaleDateString('en-GB')}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {adpPayoutBatches.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="text-center py-6 text-slate-400">
+                        No payout batches created yet.
                       </td>
                     </tr>
                   )}
@@ -4065,15 +4220,25 @@ export const AdminDashboardPage: React.FC = () => {
                   )}
                 </div>
 
-                <div className="pt-1">
+                <div className="pt-1 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={isReverifyingBank}
                     onClick={() => handleReverifyBank(selectedApp.id)}
-                    className="py-1 px-3 bg-slate-200 hover:bg-slate-300 disabled:opacity-40 text-slate-700 font-bold rounded-lg text-[10px] transition inline-flex items-center gap-1"
+                    className="py-1.5 px-3 bg-slate-200 hover:bg-slate-300 disabled:opacity-40 text-slate-700 font-bold rounded-lg text-[10px] transition inline-flex items-center gap-1"
                   >
                     {isReverifyingBank ? 'Re-querying TransactPay...' : '🔄 Re-query TransactPay Name Enquiry'}
                   </button>
+                  {!(selectedApp.bankVerified || selectedApp.paymentVerificationStatus === 'APPROVED') && (
+                    <button
+                      type="button"
+                      disabled={isReverifyingBank}
+                      onClick={() => handleApproveBankManually(selectedApp.id, verificationNotes)}
+                      className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold rounded-lg text-[10px] transition inline-flex items-center gap-1"
+                    >
+                      ✓ Verify Bank Manually (Finance)
+                    </button>
+                  )}
                 </div>
               </div>
 

@@ -1,5 +1,6 @@
 // backend/src/__tests__/adp-compensation.test.ts
 import { adpCompensationService } from '../services/adpCompensation.service';
+import { transactPayService } from '../services/transactpay.service';
 import prisma from '../prisma/client';
 
 jest.mock('../prisma/client', () => ({
@@ -176,6 +177,87 @@ describe('ADP Compensation, Earnings & Payout Suite (Milestone 7)', () => {
           status: 'APPROVED',
         },
       });
+    });
+
+    it('should block payout batch creation when operator bank verification is still pending Finance check', async () => {
+      (prisma.adpOperator.findUnique as jest.Mock).mockResolvedValue({
+        id: 'op-unverified',
+        fullName: 'Unverified Bank Operator',
+        bankVerified: false,
+        paymentVerificationStatus: 'MANUAL_REVIEW',
+      });
+
+      await expect(
+        adpCompensationService.createPayoutBatch({
+          operatorId: 'op-unverified',
+          earningIds: ['earn-1'],
+          officerUserId: 'finance-staff-1',
+        })
+      ).rejects.toThrow(/verified by Finance/i);
+
+      expect(prisma.adpPayoutBatch.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('4. Payout Settlement Verification via TransactPay Requery', () => {
+    it('should mark batch SUCCESSFUL and earnings PAID when requery confirms settlement', async () => {
+      (prisma.adpPayoutBatch.findUnique as jest.Mock).mockResolvedValue({
+        id: 'batch-1',
+        clientReference: 'PAY-ADP-123',
+        status: 'PENDING',
+        paymentReference: null,
+      });
+
+      jest.spyOn(transactPayService, 'requeryPayout').mockResolvedValueOnce({
+        clientReference: 'PAY-ADP-123',
+        providerReference: 'TP-PROV-999',
+        amount: 600,
+        amountCents: 60000,
+        status: 'SUCCESSFUL',
+        responseCode: '00',
+        responseMessage: 'Completed',
+      } as any);
+
+      const res = await adpCompensationService.verifyPayoutBatch('batch-1');
+      expect(res.batchStatus).toBe('SUCCESSFUL');
+      expect(prisma.adpPayoutBatch.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'batch-1' },
+          data: expect.objectContaining({ status: 'SUCCESSFUL' }),
+        })
+      );
+      expect(prisma.adpEarning.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { payoutBatchId: 'batch-1' },
+          data: expect.objectContaining({ status: 'PAID' }),
+        })
+      );
+    });
+
+    it('should unlock earnings for retry when requery reports FAILED payout', async () => {
+      (prisma.adpPayoutBatch.findUnique as jest.Mock).mockResolvedValue({
+        id: 'batch-2',
+        clientReference: 'PAY-ADP-456',
+        status: 'PENDING',
+      });
+
+      jest.spyOn(transactPayService, 'requeryPayout').mockResolvedValueOnce({
+        clientReference: 'PAY-ADP-456',
+        amount: 600,
+        amountCents: 60000,
+        status: 'FAILED',
+        responseCode: '99',
+        responseMessage: 'Insufficient merchant wallet balance',
+      } as any);
+
+      const res = await adpCompensationService.verifyPayoutBatch('batch-2');
+      expect(res.batchStatus).toBe('FAILED');
+      expect(prisma.adpEarning.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { payoutBatchId: 'batch-2' },
+          data: expect.objectContaining({ status: 'APPROVED', payoutBatchId: null }),
+        })
+      );
     });
   });
 });

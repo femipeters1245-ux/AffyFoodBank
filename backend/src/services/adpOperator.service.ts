@@ -1073,6 +1073,7 @@ export class AdpOperatorService {
       paymentVerificationNotes: notes,
       paymentVerifiedBy: params.officerUserId,
       paymentVerifiedAt: now,
+      bankVerified: newStatus === 'APPROVED',
       updatedAt: now,
     };
     if (verifiedAccountName) {
@@ -1097,7 +1098,15 @@ export class AdpOperatorService {
       });
     } catch {
       if (supabaseAdmin) {
-        await supabaseAdmin.from('AdpOperator').update(updateData).eq('id', params.operatorId);
+        const supabaseUpdate = { ...updateData };
+        const { error: updateErr } = await supabaseAdmin
+          .from('AdpOperator')
+          .update(supabaseUpdate)
+          .eq('id', params.operatorId);
+        if (updateErr && updateErr.message.includes('bankVerified')) {
+          delete supabaseUpdate.bankVerified;
+          await supabaseAdmin.from('AdpOperator').update(supabaseUpdate).eq('id', params.operatorId);
+        }
         await supabaseAdmin.from('AdpVerificationHistory').insert([
           {
             adpOperatorId: params.operatorId,
@@ -1105,6 +1114,75 @@ export class AdpOperatorService {
             oldStatus: record.paymentVerificationStatus,
             newStatus,
             reason: notes,
+            officerUserId: params.officerUserId,
+          },
+        ]);
+      }
+    }
+
+    return this.getApplicationById(params.operatorId);
+  }
+
+  /**
+   * Allows FinanceStaff or Admin to manually approve bank details for payouts.
+   */
+  async approveBankManually(params: {
+    operatorId: string;
+    officerUserId: string;
+    officerRole: string;
+    notes?: string;
+  }) {
+    const allowedRoles = ['Admin', 'SuperAdmin', 'FinanceStaff'];
+    if (!allowedRoles.includes(params.officerRole)) {
+      throw new ForbiddenError('Only Finance or Administrator staff can verify operator bank details.');
+    }
+
+    const operator = await this.getApplicationById(params.operatorId);
+    const now = new Date();
+    const reason = params.notes?.trim() || 'Bank details manually verified and cleared for payout by Finance.';
+
+    const updateData: any = {
+      paymentVerificationStatus: 'APPROVED',
+      paymentVerificationNotes: reason,
+      paymentVerifiedBy: params.officerUserId,
+      paymentVerifiedAt: now,
+      bankVerified: true,
+      updatedAt: now,
+    };
+
+    try {
+      await prisma.adpOperator.update({
+        where: { id: params.operatorId },
+        data: updateData,
+      });
+      await prisma.adpVerificationHistory.create({
+        data: {
+          adpOperatorId: params.operatorId,
+          track: 'PAYMENT',
+          oldStatus: operator.paymentVerificationStatus,
+          newStatus: 'APPROVED',
+          reason,
+          officerUserId: params.officerUserId,
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const supabaseUpdate = { ...updateData };
+        const { error: updateErr } = await supabaseAdmin
+          .from('AdpOperator')
+          .update(supabaseUpdate)
+          .eq('id', params.operatorId);
+        if (updateErr && updateErr.message.includes('bankVerified')) {
+          delete supabaseUpdate.bankVerified;
+          await supabaseAdmin.from('AdpOperator').update(supabaseUpdate).eq('id', params.operatorId);
+        }
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: params.operatorId,
+            track: 'PAYMENT',
+            oldStatus: operator.paymentVerificationStatus,
+            newStatus: 'APPROVED',
+            reason,
             officerUserId: params.officerUserId,
           },
         ]);

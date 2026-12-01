@@ -469,6 +469,10 @@ export const adminApi = {
     const res = await apiClient.post(`/admin/adp/applications/${id}/verify-bank`);
     return res.data?.data;
   },
+  approveAdpBankManually: async (id: string, notes?: string) => {
+    const res = await apiClient.post(`/admin/adp/applications/${id}/approve-bank`, { notes });
+    return res.data?.data;
+  },
   verifyAdpTrack: async (id: string, data: { track: 'STUDENT' | 'HOSTEL' | 'PAYMENT'; status: string; notes?: string }) => {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/track`, data);
     return res.data?.data;
@@ -506,12 +510,20 @@ export const adminApi = {
     const res = await apiClient.get('/admin/adp/earnings', { params });
     return res.data?.data ?? [];
   },
+  listAdpPayoutBatches: async () => {
+    const res = await apiClient.get('/admin/adp/payout-batches');
+    return res.data?.data ?? [];
+  },
   createAdpPayoutBatch: async (data: { operatorId: string; earningIds: string[]; channel?: string }) => {
     const res = await apiClient.post('/admin/adp/payout-batches', data);
     return res.data?.data;
   },
   executeAdpPayoutBatch: async (batchId: string) => {
     const res = await apiClient.post(`/admin/adp/payout-batches/${batchId}/execute`);
+    return res.data;
+  },
+  verifyAdpPayoutBatch: async (batchId: string) => {
+    const res = await apiClient.post(`/admin/adp/payout-batches/${batchId}/verify`);
     return res.data;
   },
 };

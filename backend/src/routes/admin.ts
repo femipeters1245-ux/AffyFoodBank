@@ -1022,6 +1022,35 @@ router.post('/adp/applications/:id/verify-bank', async (req: Request, res: Respo
 });
 
 /**
+ * POST /api/v1/admin/adp/applications/:id/approve-bank
+ * Allows Finance or Admin to manually approve bank details for payouts.
+ */
+router.post('/adp/applications/:id/approve-bank', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpOperatorService } = await import('../services/adpOperator.service');
+    const officerUserId = req.user?.sub;
+    const officerRole = req.user?.role || '';
+    if (!officerUserId) {
+      throw new UnauthorizedError('Officer authentication required');
+    }
+    const { notes } = req.body;
+    const updated = await adpOperatorService.approveBankManually({
+      operatorId: req.params.id,
+      officerUserId,
+      officerRole,
+      notes,
+    });
+    res.json({
+      status: 'success',
+      message: 'Operator bank details manually verified for payouts',
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * PATCH /api/v1/admin/adp/applications/:id/track
  * Verify an individual track (STUDENT | HOSTEL | PAYMENT)
  */
@@ -1251,6 +1280,24 @@ router.get('/adp/earnings', async (req: Request, res: Response, next: NextFuncti
 });
 
 /**
+ * GET /api/v1/admin/adp/payout-batches
+ * List all ADP payout batches for Finance verification and tracking
+ */
+router.get('/adp/payout-batches', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpCompensationService } = await import('../services/adpCompensation.service');
+    const batches = await adpCompensationService.listPayoutBatches();
+    res.json({
+      status: 'success',
+      count: batches.length,
+      data: batches,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * POST /api/v1/admin/adp/payout-batches
  * Create payout batch locking earnings
  */
@@ -1286,6 +1333,20 @@ router.post('/adp/payout-batches/:id/execute', async (req: Request, res: Respons
     const officerUserId = req.user?.sub;
     if (!officerUserId) throw new UnauthorizedError('Authentication required');
     const result = await adpCompensationService.executePayoutBatch(req.params.id, officerUserId);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/v1/admin/adp/payout-batches/:id/verify
+ * Verify a pending TransactPay payout batch via requery
+ */
+router.post('/adp/payout-batches/:id/verify', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpCompensationService } = await import('../services/adpCompensation.service');
+    const result = await adpCompensationService.verifyPayoutBatch(req.params.id);
     res.json(result);
   } catch (err) {
     next(err);
