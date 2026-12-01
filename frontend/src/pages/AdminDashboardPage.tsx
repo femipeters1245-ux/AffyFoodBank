@@ -624,7 +624,7 @@ export const AdminDashboardPage: React.FC = () => {
       const res = await adminApi.revealAdpBankDetails(appId);
       if (res?.accountNumber) {
         setRevealedBankDetails((prev) => ({ ...prev, [appId]: res.accountNumber }));
-        showToast('🔓 Full NUBAN account revealed (Access logged to Security Audit Trail)', 'info');
+        showToast('🔓 Full NUBAN account revealed (Access logged to Security Audit Trail)');
       }
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Failed to reveal bank details');
@@ -638,7 +638,7 @@ export const AdminDashboardPage: React.FC = () => {
       setIsReverifyingBank(true);
       const updated = await adminApi.reverifyAdpBank(appId);
       setSelectedApp(updated);
-      showToast('✓ Bank details re-queried via TransactPay', 'success');
+      showToast('✓ Bank details re-queried via TransactPay');
       await loadAdpApplications();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Bank re-verification failed');
@@ -885,7 +885,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       setVerifyingBatchId(batchId);
       const res = await adminApi.verifyAdpPayoutBatch(batchId);
-      showToast(res?.message || 'Payout status refreshed', res?.batchStatus === 'FAILED' ? 'error' : 'success');
+      showToast(res?.message || 'Payout status refreshed');
       await loadAdpEarnings();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Payout requery failed');
