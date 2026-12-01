@@ -204,19 +204,18 @@ export const coverageZoneService = {
       }
 
       const totalApplications = operators.length;
-      const pendingApplications = operators.filter(o => o.status === 'PENDING_REVIEW' || o.status === 'UNDER_VERIFICATION').length;
-      const verifiedAdps = operators.filter(
-        o => o.studentVerificationStatus === 'APPROVED' &&
-             o.hostelVerificationStatus === 'APPROVED' &&
-             o.paymentVerificationStatus === 'APPROVED'
+      const pendingApplications = operators.filter(
+        (o) =>
+          o.status === 'PENDING' ||
+          o.status === 'PENDING_REVIEW' ||
+          o.status === 'UNDER_VERIFICATION' ||
+          o.status === 'INFO_REQUESTED'
       ).length;
-      const activeAdps = operators.filter(
-        o => o.isActive && o.status === 'APPROVED' &&
-             o.studentVerificationStatus === 'APPROVED' &&
-             o.hostelVerificationStatus === 'APPROVED' &&
-             o.paymentVerificationStatus === 'APPROVED'
+      const verifiedAdps = operators.filter((o) => o.status === 'APPROVED').length;
+      const activeAdps = operators.filter((o) => o.isActive && o.status === 'APPROVED').length;
+      const suspendedBlockedAdps = operators.filter(
+        (o) => o.status === 'SUSPENDED' || o.status === 'BLOCKED'
       ).length;
-      const suspendedBlockedAdps = operators.filter(o => o.status === 'SUSPENDED' || o.status === 'BLOCKED').length;
 
       const target = zone.targetAdpCount || 2;
       const neededToTarget = Math.max(0, target - activeAdps);

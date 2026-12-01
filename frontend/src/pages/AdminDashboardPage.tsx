@@ -3185,11 +3185,11 @@ export const AdminDashboardPage: React.FC = () => {
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-bold border-b border-slate-100">
                   <tr>
                     <th className="px-6 py-4">#</th>
-                    <th className="px-6 py-4">Coverage Zone Name</th>
-                    <th className="px-6 py-4 text-center">Target ADPs</th>
-                    <th className="px-6 py-4 text-center">Active Verified ADPs</th>
-                    <th className="px-6 py-4 text-center">Total Applicants</th>
-                    <th className="px-6 py-4 text-center">Coverage Health</th>
+                    <th className="px-6 py-4">Zone Name</th>
+                    <th className="px-6 py-4 text-center">Registered Applicants</th>
+                    <th className="px-6 py-4 text-center">Approved Active ADPs</th>
+                    <th className="px-6 py-4 text-center">Pending Applications</th>
+                    <th className="px-6 py-4 text-center">Coverage Indicator</th>
                     <th className="px-6 py-4 text-center">Status</th>
                     <th className="px-6 py-4 text-right">Actions</th>
                   </tr>
@@ -3199,52 +3199,66 @@ export const AdminDashboardPage: React.FC = () => {
                     .filter((z) => !zoneSearchQuery || z.name.toLowerCase().includes(zoneSearchQuery.toLowerCase()))
                     .map((zone, idx) => {
                       const activeAdps = zone.activeAdps || 0;
+                      const pendingApps = zone.pendingApplications || 0;
+                      const totalApps = zone.totalApplications || 0;
                       const target = zone.targetAdpCount || 2;
                       const isTargetMet = activeAdps >= target;
-                      const isPartial = activeAdps > 0 && activeAdps < target;
+                      const isOneActive = activeAdps === 1 && !isTargetMet;
 
                       return (
-                        <tr key={zone.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr
+                          key={zone.id}
+                          onClick={() => {
+                            setAdpFilterZone(zone.id);
+                            setActiveTab('adp-applications');
+                          }}
+                          className="hover:bg-brand-50/40 cursor-pointer transition-colors"
+                          title={`Click to filter applications in ${zone.name}`}
+                        >
                           <td className="px-6 py-4 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
-                          <td className="px-6 py-4 font-extrabold text-slate-900 text-sm">
-                            {zone.name}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <div className="inline-flex items-center gap-1">
-                              <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded text-xs">
-                                {target}
-                              </span>
+                          <td className="px-6 py-4">
+                            <span className="font-extrabold text-slate-900 text-sm block">{zone.name}</span>
+                            <span className="text-[10px] text-slate-400 font-medium inline-flex items-center gap-1 mt-0.5">
+                              <span>Target: {target}</span>
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   const val = prompt(`Enter new target ADP count for "${zone.name}":`, String(target));
                                   if (val && !isNaN(Number(val))) handleUpdateZoneTarget(zone, Number(val));
                                 }}
-                                className="text-[10px] text-slate-400 hover:text-brand-600 font-bold p-0.5"
-                                title="Edit target"
+                                className="text-slate-400 hover:text-brand-600 font-bold px-1"
+                                title="Edit target ADP count"
                               >
                                 ✏️
                               </button>
-                            </div>
+                            </span>
                           </td>
-                          <td className="px-6 py-4 text-center font-bold text-slate-800">
+                          <td className="px-6 py-4 text-center text-slate-700 font-bold">
+                            {totalApps}
+                          </td>
+                          <td className="px-6 py-4 text-center font-black text-emerald-700 text-sm">
                             {activeAdps}
                           </td>
-                          <td className="px-6 py-4 text-center text-slate-500 font-semibold">
-                            {zone.totalApplications || 0}
+                          <td className="px-6 py-4 text-center font-bold text-amber-700">
+                            {pendingApps}
                           </td>
                           <td className="px-6 py-4 text-center">
                             {isTargetMet ? (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                ✓ Target Reached ({activeAdps}/{target})
+                                ✓ Target reached ({activeAdps}+)
                               </span>
-                            ) : isPartial ? (
+                            ) : isOneActive ? (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-700 border border-amber-200">
-                                ⚠ Insufficient ({activeAdps}/{target})
+                                ⚠ One active ADP (1)
+                              </span>
+                            ) : activeAdps === 0 ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">
+                                ✕ No active ADP (0)
                               </span>
                             ) : (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">
-                                ✕ Not Covered (0/{target})
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-700 border border-amber-200">
+                                ⚠ {activeAdps} active ({activeAdps}/{target})
                               </span>
                             )}
                           </td>
@@ -3259,7 +3273,17 @@ export const AdminDashboardPage: React.FC = () => {
                               </span>
                             )}
                           </td>
-                          <td className="px-6 py-4 text-right">
+                          <td className="px-6 py-4 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdpFilterZone(zone.id);
+                                setActiveTab('adp-applications');
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 transition-colors"
+                            >
+                              Filter Apps →
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleToggleZone(zone)}
@@ -3296,10 +3320,10 @@ export const AdminDashboardPage: React.FC = () => {
                   <span>UNILESA Delivery Partner Vetting</span>
                 </div>
                 <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                  ADP Operator Applications & Multi-Track Verification
+                  ADP Operator Applications
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Three independent verification tracks (Student Identity, Hostel Location, and Bank Details) must be approved before activating an operator.
+                  Review hostel applications, check bank verification, and approve, reject, block, or reactivate delivery ports.
                 </p>
               </div>
 
@@ -3323,9 +3347,9 @@ export const AdminDashboardPage: React.FC = () => {
                 <span className="text-2xl font-black text-slate-900">{adpApplications.length}</span>
               </div>
               <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100">
-                <span className="text-xs text-amber-700 font-semibold block">Pending / Under Review</span>
+                <span className="text-xs text-amber-700 font-semibold block">Pending Review</span>
                 <span className="text-2xl font-black text-amber-800">
-                  {adpApplications.filter((a) => a.status === 'PENDING_REVIEW' || a.status === 'UNDER_VERIFICATION').length}
+                  {adpApplications.filter((a) => a.status === 'PENDING' || a.status === 'PENDING_REVIEW' || a.status === 'UNDER_VERIFICATION' || a.status === 'INFO_REQUESTED').length}
                 </span>
               </div>
               <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-100">
@@ -3335,7 +3359,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </span>
               </div>
               <div className="p-4 bg-rose-50 rounded-2xl border border-rose-100">
-                <span className="text-xs text-rose-700 font-semibold block">Suspended / Rejected</span>
+                <span className="text-xs text-rose-700 font-semibold block">Rejected / Blocked</span>
                 <span className="text-2xl font-black text-rose-800">
                   {adpApplications.filter((a) => a.status === 'REJECTED' || a.status === 'SUSPENDED' || a.status === 'BLOCKED').length}
                 </span>
@@ -3376,16 +3400,25 @@ export const AdminDashboardPage: React.FC = () => {
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="PENDING_REVIEW">Pending Review</option>
-                  <option value="UNDER_VERIFICATION">Under Verification</option>
-                  <option value="INFO_REQUESTED">Info Requested</option>
+                  <option value="PENDING">Pending</option>
                   <option value="APPROVED">Approved</option>
                   <option value="REJECTED">Rejected</option>
-                  <option value="SUSPENDED">Suspended</option>
                   <option value="BLOCKED">Blocked</option>
                 </select>
               </div>
             </div>
+            {adpFilterZone !== 'ALL' && (
+              <div className="flex items-center gap-2 text-xs text-brand-700 bg-brand-50 px-3 py-2 rounded-xl w-max">
+                <span>Filtered by zone: <strong>{zones.find((z) => z.id === adpFilterZone)?.name || 'Selected Zone'}</strong></span>
+                <button
+                  type="button"
+                  onClick={() => setAdpFilterZone('ALL')}
+                  className="underline font-bold hover:text-brand-900 ml-1"
+                >
+                  Clear filter
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Applications Table */}

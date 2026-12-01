@@ -387,10 +387,23 @@ export class AdpOperatorService {
    * Retrieves all applications for administrative and operational verification.
    */
   async listApplicationsForAdmin(filters?: { zoneId?: string; status?: string; search?: string }) {
+    const expandStatusFilter = (status?: string): string[] | null => {
+      if (!status) return null;
+      if (status === 'PENDING') {
+        return ['PENDING', 'PENDING_REVIEW', 'UNDER_VERIFICATION', 'INFO_REQUESTED'];
+      }
+      if (status === 'BLOCKED') {
+        return ['BLOCKED', 'SUSPENDED'];
+      }
+      return [status];
+    };
+
+    const statusList = expandStatusFilter(filters?.status);
+
     try {
       const where: any = {};
       if (filters?.zoneId) where.coverageZoneId = filters.zoneId;
-      if (filters?.status) where.status = filters.status;
+      if (statusList) where.status = { in: statusList };
       if (filters?.search) {
         where.OR = [
           { fullName: { contains: filters.search, mode: 'insensitive' } },
@@ -416,11 +429,11 @@ export class AdpOperatorService {
       if (!supabaseAdmin) return [];
       let query = supabaseAdmin
         .from('AdpOperator')
-        .select('*, coverageZone:CoverageZone(*), verificationHistories:AdpVerificationHistory(*)')
+        .select('*, coverageZone:CoverageZone(*), histories:AdpVerificationHistory(*)')
         .order('createdAt', { ascending: false });
 
       if (filters?.zoneId) query = query.eq('coverageZoneId', filters.zoneId);
-      if (filters?.status) query = query.eq('status', filters.status);
+      if (statusList) query = query.in('status', statusList);
 
       const { data, error } = await query;
       if (error) {
@@ -464,7 +477,7 @@ export class AdpOperatorService {
       if (!supabaseAdmin) throw new NotFoundError('ADP application not found');
       const { data, error } = await supabaseAdmin
         .from('AdpOperator')
-        .select('*, coverageZone:CoverageZone(*), verificationHistories:AdpVerificationHistory(*)')
+        .select('*, coverageZone:CoverageZone(*), histories:AdpVerificationHistory(*)')
         .eq('id', id)
         .single();
       if (error || !data) throw new NotFoundError('ADP application not found');
