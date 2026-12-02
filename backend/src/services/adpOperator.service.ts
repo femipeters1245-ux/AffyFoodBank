@@ -601,7 +601,11 @@ export class AdpOperatorService {
       status: 'APPROVED',
       isActive: true,
       studentVerificationStatus: 'APPROVED',
+      studentVerifiedBy: params.officerUserId,
+      studentVerifiedAt: now,
       hostelVerificationStatus: 'APPROVED',
+      hostelVerifiedBy: params.officerUserId,
+      hostelVerifiedAt: now,
       bankVerified: isBankOk,
       updatedAt: now,
     };

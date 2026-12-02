@@ -193,6 +193,7 @@ describe('[UNIT] coverageZoneService.getAllZonesWithStats (Milestone 5 Monitorin
     mockPrisma.adpOperator.findMany.mockResolvedValueOnce([
       {
         id: 'op1',
+        coverageZoneId: 'z2',
         status: 'APPROVED',
         isActive: true,
         studentVerificationStatus: 'APPROVED',
@@ -214,6 +215,7 @@ describe('[UNIT] coverageZoneService.getAllZonesWithStats (Milestone 5 Monitorin
     mockPrisma.adpOperator.findMany.mockResolvedValueOnce([
       {
         id: 'op1',
+        coverageZoneId: 'z3',
         status: 'APPROVED',
         isActive: true,
         studentVerificationStatus: 'APPROVED',
@@ -222,6 +224,7 @@ describe('[UNIT] coverageZoneService.getAllZonesWithStats (Milestone 5 Monitorin
       },
       {
         id: 'op2',
+        coverageZoneId: 'z3',
         status: 'APPROVED',
         isActive: true,
         studentVerificationStatus: 'APPROVED',
