@@ -181,11 +181,13 @@ describe('ADP Operator & Financial Encryption Suite', () => {
         isActive: true,
       } as any);
 
-      (prisma.adpOperator.findFirst as jest.Mock).mockResolvedValueOnce({
-        id: 'adp-existing',
-        matricNumber: 'CSC/2022/100',
-        status: 'PENDING',
-      });
+      (prisma.adpOperator.findFirst as jest.Mock)
+        .mockResolvedValueOnce(null) // userExisting = null
+        .mockResolvedValueOnce({
+          id: 'adp-existing',
+          matricNumber: 'CSC/2022/100',
+          status: 'PENDING',
+        });
 
       await expect(
         adpOperatorService.submitApplication('usr-1', {

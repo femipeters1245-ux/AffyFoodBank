@@ -485,6 +485,10 @@ export const adminApi = {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/reject`, { reason });
     return res.data?.data;
   },
+  reopenAdpOperator: async (id: string, reason?: string) => {
+    const res = await apiClient.patch(`/admin/adp/applications/${id}/reopen`, { reason });
+    return res.data?.data;
+  },
   reactivateAdpOperator: async (id: string, notes?: string) => {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/reactivate`, { notes });
     return res.data?.data;
@@ -591,6 +595,10 @@ export const adpApi = {
   submitApplication: async (payload: AdpApplicationPayload) => {
     const res = await apiClient.post('/adp/apply', payload);
     return res.data;
+  },
+  getMyStatus: async () => {
+    const res = await apiClient.get('/adp/my-status');
+    return res.data?.data;
   },
   getMyApplications: async () => {
     const res = await apiClient.get('/adp/my-applications');

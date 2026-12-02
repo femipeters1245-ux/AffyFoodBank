@@ -153,12 +153,55 @@ export class AdpOperatorService {
     const finalMatric = rawMatric;
     const normalizedMatric = this.normalizeMatric(finalMatric);
 
+    // Check if user already has a non-superseded application (one application per customer)
+    let userExisting: any = null;
+    try {
+      userExisting = await prisma.adpOperator.findFirst({
+        where: {
+          userId,
+          status: { notIn: ['SUPERSEDED'] },
+        },
+        include: { coverageZone: true },
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('*, coverageZone:CoverageZone(*)')
+          .eq('userId', userId)
+          .neq('status', 'SUPERSEDED')
+          .order('createdAt', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        userExisting = data;
+      }
+    }
+
+    const isReopenedResubmission = Boolean(
+      userExisting &&
+        userExisting.status === 'REJECTED' &&
+        userExisting.reopenedForCorrection === true
+    );
+
+    if (userExisting && !isReopenedResubmission) {
+      const msg =
+        userExisting.status === 'REJECTED'
+          ? 'Your previous application was rejected and cannot be resubmitted unless reopened by an administrator.'
+          : 'You already have an ADP application on file.';
+      const err: any = new BadRequestError(msg);
+      err.statusCode = 409;
+      err.existingApplication = this.sanitizeStatusApplication(userExisting);
+      throw err;
+    }
+
+    // Check matriculation number uniqueness among non-superseded, non-rejected applications
     let existingAdp: any = null;
     try {
       existingAdp = await prisma.adpOperator.findFirst({
         where: {
           normalizedMatric,
-          status: { notIn: ['REJECTED'] },
+          status: { notIn: ['REJECTED', 'SUPERSEDED'] },
         },
       });
     } catch {
@@ -167,43 +210,17 @@ export class AdpOperatorService {
           .from('AdpOperator')
           .select('id, status')
           .eq('normalizedMatric', normalizedMatric)
-          .neq('status', 'REJECTED')
+          .not('status', 'in', '("REJECTED","SUPERSEDED")')
           .limit(1)
           .maybeSingle();
         existingAdp = data;
       }
     }
 
-    if (existingAdp) {
+    if (existingAdp && existingAdp.id !== userExisting?.id) {
       throw new BadRequestError(
         'An active or pending application already exists for this matriculation number.'
       );
-    }
-
-    // Check if user already submitted an active application
-    let userExisting: any = null;
-    try {
-      userExisting = await prisma.adpOperator.findFirst({
-        where: {
-          userId,
-          status: { notIn: ['REJECTED'] },
-        },
-      });
-    } catch {
-      if (supabaseAdmin) {
-        const { data } = await supabaseAdmin
-          .from('AdpOperator')
-          .select('id, status')
-          .eq('userId', userId)
-          .neq('status', 'REJECTED')
-          .limit(1)
-          .maybeSingle();
-        userExisting = data;
-      }
-    }
-
-    if (userExisting) {
-      throw new BadRequestError('You already have an active or pending ADP application.');
     }
 
     // 4. Server-Side Bank Name Enquiry Verification with TransactPay
@@ -281,63 +298,180 @@ export class AdpOperatorService {
 
     let createdRecord: any = null;
 
-    try {
-      createdRecord = await prisma.adpOperator.create({
-        data: adpRecord as any,
-      });
+    if (isReopenedResubmission && userExisting) {
+      const updatePayload: any = {
+        coverageZoneId: input.coverageZoneId,
+        fullName: input.fullName.trim(),
+        matricNumber: finalMatric,
+        normalizedMatric,
+        phone: input.phone.trim(),
+        email: input.email.trim().toLowerCase(),
+        hostelName: input.hostelName.trim(),
+        hostelAddress: input.hostelAddress.trim(),
+        bankName: input.bankName.trim(),
+        bankCode: input.bankCode.trim(),
+        accountNumberEncrypted,
+        accountNumberMasked,
+        accountName: input.accountName.trim(),
+        nameEnquiryVerifiedName: verifiedAccountName,
+        status: 'PENDING',
+        isActive: false,
+        rejectionReason: null,
+        paymentVerificationStatus,
+        paymentVerificationNotes,
+        reopenedForCorrection: false,
+        latitude: input.latitude !== undefined && input.latitude !== null ? Number(input.latitude) : null,
+        longitude: input.longitude !== undefined && input.longitude !== null ? Number(input.longitude) : null,
+        updatedAt: new Date(),
+      };
 
-      // Write initial verification history audit entry
-      await prisma.adpVerificationHistory.create({
-        data: {
-          adpOperatorId: createdRecord.id,
-          track: 'OVERALL',
-          oldStatus: 'NONE',
-          newStatus: 'PENDING',
-          reason: 'Initial delivery port application submission',
-        },
-      });
-    } catch (dbErr: any) {
-      logger.warn('[AdpOperatorService] Prisma create failed, trying Supabase fallback:', dbErr.message);
-      if (!supabaseAdmin) {
-        throw new Error('Database service unavailable: ' + dbErr.message);
+      try {
+        createdRecord = await prisma.adpOperator.update({
+          where: { id: userExisting.id },
+          data: updatePayload,
+        });
+        await prisma.adpVerificationHistory.create({
+          data: {
+            adpOperatorId: createdRecord.id,
+            track: 'OVERALL',
+            oldStatus: 'REJECTED',
+            newStatus: 'PENDING',
+            reason: 'Applicant submitted reopened correction',
+          },
+        });
+      } catch (dbErr: any) {
+        if (!supabaseAdmin) throw new Error('Database service unavailable: ' + dbErr.message);
+        const supaPayload: any = { ...updatePayload, updatedAt: new Date().toISOString() };
+        let { data, error } = await supabaseAdmin
+          .from('AdpOperator')
+          .update(supaPayload)
+          .eq('id', userExisting.id)
+          .select()
+          .single();
+        if (error && error.message && (error.message.includes('latitude') || error.message.includes('reopenedForCorrection'))) {
+          delete supaPayload.latitude;
+          delete supaPayload.longitude;
+          delete supaPayload.reopenedForCorrection;
+          const retry = await supabaseAdmin
+            .from('AdpOperator')
+            .update(supaPayload)
+            .eq('id', userExisting.id)
+            .select()
+            .single();
+          data = retry.data;
+          error = retry.error;
+        }
+        if (error || !data) throw new Error(`Failed to update reopened application: ${error?.message || 'Database error'}`);
+        createdRecord = data;
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: createdRecord.id,
+            track: 'OVERALL',
+            oldStatus: 'REJECTED',
+            newStatus: 'PENDING',
+            reason: 'Applicant submitted reopened correction',
+          },
+        ]);
       }
-      let insertPayload: any = { ...adpRecord };
-      let { data, error } = await supabaseAdmin
-        .from('AdpOperator')
-        .insert([insertPayload])
-        .select()
-        .single();
+    } else {
+      const handleUniqueConflict = async (errMsg: string) => {
+        const lower = (errMsg || '').toLowerCase();
+        if (lower.includes('matric')) {
+          throw new BadRequestError(
+            'An active or pending application already exists for this matriculation number.'
+          );
+        }
+        // Concurrent double-submit by same userId -> fetch winning row and return it cleanly
+        let winner: any = null;
+        try {
+          winner = await prisma.adpOperator.findFirst({
+            where: { userId, status: { notIn: ['SUPERSEDED'] } },
+            include: { coverageZone: true },
+          });
+        } catch {
+          if (supabaseAdmin) {
+            const { data } = await supabaseAdmin
+              .from('AdpOperator')
+              .select('*, coverageZone:CoverageZone(*)')
+              .eq('userId', userId)
+              .neq('status', 'SUPERSEDED')
+              .limit(1)
+              .maybeSingle();
+            winner = data;
+          }
+        }
+        if (winner) {
+          const conflictErr: any = new BadRequestError('You already have an ADP application on file.');
+          conflictErr.statusCode = 409;
+          conflictErr.existingApplication = this.sanitizeStatusApplication(winner);
+          throw conflictErr;
+        }
+      };
 
-      // Zero-downtime tolerance if latitude/longitude columns are not yet applied via DDL
-      if (error && error.message && error.message.includes('latitude')) {
-        delete insertPayload.latitude;
-        delete insertPayload.longitude;
-        const retryRes = await supabaseAdmin
+      try {
+        createdRecord = await prisma.adpOperator.create({
+          data: adpRecord as any,
+        });
+
+        await prisma.adpVerificationHistory.create({
+          data: {
+            adpOperatorId: createdRecord.id,
+            track: 'OVERALL',
+            oldStatus: 'NONE',
+            newStatus: 'PENDING',
+            reason: 'Initial delivery port application submission',
+          },
+        });
+      } catch (dbErr: any) {
+        if (dbErr?.code === 'P2002') {
+          await handleUniqueConflict(dbErr.message || JSON.stringify(dbErr.meta || ''));
+        }
+        logger.warn('[AdpOperatorService] Prisma create failed, trying Supabase fallback:', dbErr.message);
+        if (!supabaseAdmin) {
+          throw new Error('Database service unavailable: ' + dbErr.message);
+        }
+        let insertPayload: any = { ...adpRecord };
+        let { data, error } = await supabaseAdmin
           .from('AdpOperator')
           .insert([insertPayload])
           .select()
           .single();
-        data = retryRes.data;
-        error = retryRes.error;
+
+        // Zero-downtime tolerance if latitude/longitude columns are not yet applied via DDL
+        if (error && error.message && error.message.includes('latitude')) {
+          delete insertPayload.latitude;
+          delete insertPayload.longitude;
+          const retryRes = await supabaseAdmin
+            .from('AdpOperator')
+            .insert([insertPayload])
+            .select()
+            .single();
+          data = retryRes.data;
+          error = retryRes.error;
+        }
+
+        if (error?.code === '23505') {
+          await handleUniqueConflict(error.message || '');
+        }
+
+        if (error || !data) {
+          logger.error('[AdpOperatorService] Supabase insert failed:', error);
+          throw new Error(`Failed to save application: ${error?.message || 'Database error'}`);
+        }
+
+        createdRecord = data;
+
+        // Audit history fallback
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: createdRecord.id,
+            track: 'OVERALL',
+            oldStatus: 'NONE',
+            newStatus: 'PENDING',
+            reason: 'Initial delivery port application submission',
+          },
+        ]);
       }
-
-      if (error || !data) {
-        logger.error('[AdpOperatorService] Supabase insert failed:', error);
-        throw new Error(`Failed to save application: ${error?.message || 'Database error'}`);
-      }
-
-      createdRecord = data;
-
-      // Audit history fallback
-      await supabaseAdmin.from('AdpVerificationHistory').insert([
-        {
-          adpOperatorId: createdRecord.id,
-          track: 'OVERALL',
-          oldStatus: 'NONE',
-          newStatus: 'PENDING',
-          reason: 'Initial delivery port application submission',
-        },
-      ]);
     }
 
     // Do NOT return encrypted details in the response
@@ -351,6 +485,100 @@ export class AdpOperatorService {
       nameEnquiryVerifiedName: createdRecord.nameEnquiryVerifiedName,
       accountNumberMasked: createdRecord.accountNumberMasked,
       createdAt: createdRecord.createdAt,
+    };
+  }
+
+  /**
+   * Returns a safe, non-sensitive status payload for the applicant status page.
+   * Never exposes bank details, encrypted fields, or internal verification notes.
+   */
+  private sanitizeStatusApplication(record: any) {
+    if (!record) return null;
+    return {
+      id: record.id,
+      applicationReference: record.applicationReference,
+      fullName: record.fullName,
+      matricNumber: record.matricNumber,
+      hostelName: record.hostelName,
+      hostelAddress: record.hostelAddress,
+      coverageZoneId: record.coverageZoneId,
+      zoneName: record.coverageZone?.name || record.zoneName || 'Assigned Zone',
+      status: record.status,
+      isActive: Boolean(record.isActive),
+      rejectionReason: record.rejectionReason || null,
+      suspensionReason: record.suspensionReason || null,
+      reopenedForCorrection: Boolean(record.reopenedForCorrection),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+
+  /**
+   * Single source of truth for the Delivery Port page (/adp/apply, /adp/status).
+   * Returns the latest non-superseded application and normalized routing state.
+   */
+  async getMyAdpStatus(userId: string) {
+    let records: any[] = [];
+    try {
+      records = await prisma.adpOperator.findMany({
+        where: {
+          userId,
+          status: { notIn: ['SUPERSEDED'] },
+        },
+        include: { coverageZone: true },
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('*, coverageZone:CoverageZone(*)')
+          .eq('userId', userId)
+          .neq('status', 'SUPERSEDED')
+          .order('createdAt', { ascending: false });
+        records = data || [];
+      }
+    }
+
+    if (!records || records.length === 0) {
+      return {
+        state: 'NO_APPLICATION' as const,
+        application: null,
+        canApply: true,
+        canResubmit: false,
+        canAccessDashboard: false,
+      };
+    }
+
+    // Priority order if multiple records ever existed: APPROVED(active) > APPROVED > PENDING > BLOCKED/SUSPENDED > REJECTED
+    const priority = (r: any) => {
+      if (r.status === 'APPROVED' && r.isActive) return 5;
+      if (r.status === 'APPROVED') return 4;
+      if (['PENDING', 'PENDING_REVIEW', 'UNDER_VERIFICATION', 'INFO_REQUESTED'].includes(r.status)) return 3;
+      if (r.status === 'BLOCKED' || r.status === 'SUSPENDED') return 2;
+      return 1;
+    };
+
+    const primary = [...records].sort((a, b) => priority(b) - priority(a))[0];
+    const safeApp = this.sanitizeStatusApplication(primary);
+
+    let state: 'NO_APPLICATION' | 'PENDING' | 'APPROVED_ACTIVE' | 'REJECTED' | 'BLOCKED' = 'PENDING';
+    if (primary.status === 'APPROVED' && primary.isActive) {
+      state = 'APPROVED_ACTIVE';
+    } else if (primary.status === 'REJECTED') {
+      state = 'REJECTED';
+    } else if (primary.status === 'BLOCKED' || primary.status === 'SUSPENDED') {
+      state = 'BLOCKED';
+    } else {
+      state = 'PENDING';
+    }
+
+    return {
+      state,
+      application: safeApp,
+      canApply: false,
+      canResubmit: state === 'REJECTED' && Boolean(primary.reopenedForCorrection),
+      canAccessDashboard: state === 'APPROVED_ACTIVE',
     };
   }
 
@@ -726,6 +954,84 @@ export class AdpOperatorService {
             oldStatus: operator.status,
             newStatus: 'REJECTED',
             reason: params.reason.trim(),
+            officerUserId: params.officerUserId,
+          },
+        ]);
+      }
+    }
+
+    return this.getApplicationById(params.operatorId);
+  }
+
+  /**
+   * Reopen a rejected ADP application so the applicant can submit one correction.
+   * Logged with admin officer ID and timestamp.
+   */
+  async reopenRejectedApplication(params: {
+    operatorId: string;
+    officerUserId: string;
+    reason?: string;
+  }) {
+    const operator = await this.getApplicationById(params.operatorId);
+
+    if (params.officerUserId === operator.userId) {
+      throw new BadRequestError('Security violation: You cannot reopen your own application.');
+    }
+
+    if (operator.status !== 'REJECTED') {
+      throw new BadRequestError('Only rejected applications can be reopened for correction.');
+    }
+
+    const now = new Date();
+    const note = params.reason?.trim() || 'Application reopened by administrator for one correction/resubmission.';
+    const updateData: any = {
+      reopenedForCorrection: true,
+      reopenedBy: params.officerUserId,
+      reopenedAt: now,
+      updatedAt: now,
+    };
+
+    try {
+      await prisma.adpOperator.update({
+        where: { id: params.operatorId },
+        data: updateData,
+      });
+
+      await prisma.adpVerificationHistory.create({
+        data: {
+          adpOperatorId: params.operatorId,
+          track: 'OVERALL',
+          oldStatus: 'REJECTED',
+          newStatus: 'REOPENED',
+          reason: note,
+          officerUserId: params.officerUserId,
+        },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const supaUpdate: any = {
+          ...updateData,
+          reopenedAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+        };
+        const { error } = await supabaseAdmin
+          .from('AdpOperator')
+          .update(supaUpdate)
+          .eq('id', params.operatorId);
+
+        if (error && error.message?.includes('reopenedForCorrection')) {
+          throw new BadRequestError(
+            'Database migration supabase_adp_one_app_migration.sql must be applied before reopening applications.'
+          );
+        }
+
+        await supabaseAdmin.from('AdpVerificationHistory').insert([
+          {
+            adpOperatorId: params.operatorId,
+            track: 'OVERALL',
+            oldStatus: 'REJECTED',
+            newStatus: 'REOPENED',
+            reason: note,
             officerUserId: params.officerUserId,
           },
         ]);
@@ -1226,6 +1532,14 @@ export class AdpOperatorService {
       throw new NotFoundError('No delivery port registered for this account');
     }
 
+    if (operator.status !== 'APPROVED' || !operator.isActive) {
+      throw new ForbiddenError(
+        operator.status === 'BLOCKED' || operator.status === 'SUSPENDED'
+          ? 'Your delivery port account is currently blocked or suspended.'
+          : 'Your delivery port application has not been approved and activated yet.'
+      );
+    }
+
     // Fetch assigned orders
     let assignedOrders: any[] = [];
     try {
@@ -1306,6 +1620,10 @@ export class AdpOperatorService {
 
     if (!operator) {
       throw new NotFoundError('No delivery port found for this user');
+    }
+
+    if (operator.status !== 'APPROVED' || !operator.isActive) {
+      throw new ForbiddenError('Only approved and active operators can update bank details.');
     }
 
     const cleanAccount = data.accountNumber.trim();
@@ -1395,6 +1713,10 @@ export class AdpOperatorService {
 
     if (!operator) {
       throw new NotFoundError('Delivery port operator not found for this account');
+    }
+
+    if (operator.status !== 'APPROVED' || !operator.isActive) {
+      throw new ForbiddenError('Only approved and active operators can confirm order collections.');
     }
 
     let order: any = null;

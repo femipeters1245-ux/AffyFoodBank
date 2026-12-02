@@ -1134,6 +1134,33 @@ router.patch('/adp/applications/:id/reject', async (req: Request, res: Response,
 });
 
 /**
+ * PATCH /api/v1/admin/adp/applications/:id/reopen
+ * Reopen a rejected ADP application so the applicant can submit one correction
+ */
+router.patch('/adp/applications/:id/reopen', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { adpOperatorService } = await import('../services/adpOperator.service');
+    const officerUserId = req.user?.sub;
+    if (!officerUserId) {
+      throw new UnauthorizedError('Officer authentication required');
+    }
+    const { reason } = req.body;
+    const updated = await adpOperatorService.reopenRejectedApplication({
+      operatorId: req.params.id,
+      officerUserId,
+      reason,
+    });
+    res.json({
+      status: 'success',
+      message: 'ADP Operator application reopened for correction',
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * PATCH /api/v1/admin/adp/applications/:id/reactivate
  * Reactivate a blocked or rejected ADP delivery port
  */

@@ -1,6 +1,6 @@
 // frontend/src/pages/AdpDashboardPage.tsx
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { adpApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -46,6 +46,7 @@ const getOperatorOrderStatus = (order: any): { status: OperatorOrderStatus; colo
 
 export const AdpDashboardPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
+  const navigate = useNavigate();
   const [dashboardData, setDashboardData] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,9 +76,26 @@ export const AdpDashboardPage: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
+      const statusRes = await adpApi.getMyStatus();
+      if (statusRes?.state === 'NO_APPLICATION') {
+        navigate('/adp/apply', { replace: true });
+        return;
+      }
+      if (statusRes?.state !== 'APPROVED_ACTIVE') {
+        navigate('/adp/status', { replace: true });
+        return;
+      }
       const data = await adpApi.getOperatorDashboard();
       setDashboardData(data);
     } catch (err: any) {
+      if (err?.response?.status === 403) {
+        navigate('/adp/status', { replace: true });
+        return;
+      }
+      if (err?.response?.status === 404) {
+        navigate('/adp/apply', { replace: true });
+        return;
+      }
       console.error('Failed to load operator dashboard:', err);
       setError(err.response?.data?.message || err.message || 'Could not load delivery port dashboard');
     } finally {

@@ -1,6 +1,6 @@
 // frontend/src/pages/AdpApplicationPage.tsx
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { zonesApi, adpApi, AdpApplicationPayload } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -16,6 +16,12 @@ interface BankItem {
 
 export const AdpApplicationPage: React.FC = () => {
   const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+
+  // Status check before showing form (no flash of registration form)
+  const [checkingStatus, setCheckingStatus] = useState(true);
+  const [reopenedNotice, setReopenedNotice] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
   // Zones & Banks data
   const [zones, setZones] = useState<ZoneItem[]>([]);
@@ -57,6 +63,59 @@ export const AdpApplicationPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submissionSuccess, setSubmissionSuccess] = useState<any | null>(null);
+
+  // Check existing ADP application status BEFORE rendering form
+  useEffect(() => {
+    let cancelled = false;
+    async function checkMyStatus() {
+      if (!isAuthenticated) {
+        setCheckingStatus(false);
+        return;
+      }
+      try {
+        setCheckingStatus(true);
+        const statusRes = await adpApi.getMyStatus();
+        if (cancelled) return;
+
+        if (statusRes?.state === 'APPROVED_ACTIVE') {
+          navigate('/adp/dashboard', { replace: true });
+          return;
+        }
+        if (statusRes?.state === 'PENDING' || statusRes?.state === 'BLOCKED') {
+          navigate('/adp/status', { replace: true });
+          return;
+        }
+        if (statusRes?.state === 'REJECTED') {
+          if (!statusRes.canResubmit) {
+            navigate('/adp/status', { replace: true });
+            return;
+          }
+          // Reopened by admin for one correction: pre-fill non-sensitive fields
+          const app = statusRes.application;
+          if (app) {
+            if (app.fullName) setFullName(app.fullName);
+            if (app.matricNumber) setMatricNumber(app.matricNumber);
+            if (app.hostelName) setHostelName(app.hostelName);
+            if (app.hostelAddress) setHostelAddress(app.hostelAddress);
+            if (app.coverageZoneId) setCoverageZoneId(app.coverageZoneId);
+            setReopenedNotice(
+              app.rejectionReason
+                ? `Your application was reopened by an administrator for correction. Previous remarks: "${app.rejectionReason}"`
+                : 'Your application was reopened by an administrator for one correction.'
+            );
+          }
+        }
+      } catch (err) {
+        console.warn('Could not check existing ADP status:', err);
+      } finally {
+        if (!cancelled) setCheckingStatus(false);
+      }
+    }
+    checkMyStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, navigate]);
 
   // Load Zones & Banks
   useEffect(() => {
@@ -213,7 +272,10 @@ export const AdpApplicationPage: React.FC = () => {
       return;
     }
 
+    if (submittingRef.current) return;
+
     try {
+      submittingRef.current = true;
       setSubmitting(true);
       const payload: AdpApplicationPayload = {
         fullName: fullName.trim(),
@@ -231,16 +293,33 @@ export const AdpApplicationPage: React.FC = () => {
         accountName: (accountName.trim() || verifiedName || fullName.trim()),
       };
 
-      const res = await adpApi.submitApplication(payload);
-      setSubmissionSuccess(res?.data || res);
+      await adpApi.submitApplication(payload);
+      // Immediately route to the status page (single source of truth)
+      navigate('/adp/status', { replace: true });
     } catch (err: any) {
+      if (err?.response?.status === 409 && err?.response?.data?.status === 'existing') {
+        navigate('/adp/status', { replace: true });
+        return;
+      }
       setFormError(
         err.response?.data?.message || err.message || 'Application submission failed. Please try again.'
       );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
+
+  if (checkingStatus) {
+    return (
+      <div className="max-w-xl mx-auto py-16 px-4 text-center">
+        <div className="bg-white rounded-3xl p-8 shadow-sm border border-slate-200 flex flex-col items-center space-y-4">
+          <div className="w-10 h-10 border-4 border-brand-200 border-t-brand-600 rounded-full animate-spin" />
+          <p className="text-sm font-medium text-slate-600">Checking your Delivery Port application status...</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return (
@@ -340,6 +419,13 @@ export const AdpApplicationPage: React.FC = () => {
           Earn per order delivered by hosting a pickup point at your hostel. Students in your hostel pick up from you. No startup cost, no deliveries.
         </p>
       </div>
+
+      {reopenedNotice && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-3 text-amber-900 text-sm">
+          <span className="text-lg">🔓</span>
+          <div className="flex-1 font-medium">{reopenedNotice}</div>
+        </div>
+      )}
 
       {formError && (
         <div className="mb-6 p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3 text-rose-800 text-sm">

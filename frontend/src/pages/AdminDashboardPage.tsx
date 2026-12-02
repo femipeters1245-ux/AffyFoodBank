@@ -722,6 +722,23 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const handleReopenOperator = async (app?: any) => {
+    const target = app || selectedApp;
+    if (!target) return;
+    if (!confirm(`Reopen ${target.fullName}'s rejected application so they can submit one correction?`)) return;
+    try {
+      setIsVerifying(true);
+      const updated = await adminApi.reopenAdpOperator(target.id, verificationNotes.trim() || undefined);
+      if (selectedApp && selectedApp.id === target.id) setSelectedApp(updated);
+      showToast(`🔓 Application for ${target.fullName} reopened for one correction`);
+      await loadAdpApplications();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Reopen failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   const handleSuspendOperator = async () => {
     if (!selectedApp || !suspensionReasonInput.trim()) {
       alert('Please provide a reason for suspension.');
@@ -3583,7 +3600,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 ⛔ Block
                               </button>
                             )}
-                            {(cleanStatus === 'Blocked' || cleanStatus === 'Rejected') && (
+                            {cleanStatus === 'Blocked' && (
                               <button
                                 type="button"
                                 disabled={isVerifying}
@@ -3592,6 +3609,22 @@ export const AdminDashboardPage: React.FC = () => {
                               >
                                 🔄 Reactivate
                               </button>
+                            )}
+                            {cleanStatus === 'Rejected' && (
+                              app.reopenedForCorrection ? (
+                                <span className="px-2 py-1 bg-amber-50 text-amber-700 border border-amber-200 font-bold rounded-lg text-[10px]">
+                                  🔓 Reopened
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isVerifying}
+                                  onClick={() => handleReopenOperator(app)}
+                                  className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-xs transition"
+                                >
+                                  🔓 Reopen
+                                </button>
+                              )
                             )}
                             <button
                               type="button"
