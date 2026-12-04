@@ -15,11 +15,16 @@ const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96 bits for GCM
 const AUTH_TAG_LENGTH = 16; // 128 bits
 
-// Fallback key only for test/development environments if not set in process.env
+// Fallback key only for test/development environments. Production must provide
+// BANK_ENCRYPTION_KEY explicitly; silently using a committed key is unsafe.
 const DEFAULT_DEV_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 function getEncryptionKey(): Buffer {
-  const hexKey = process.env.BANK_ENCRYPTION_KEY || DEFAULT_DEV_KEY;
+  const configured = process.env.BANK_ENCRYPTION_KEY;
+  if (process.env.NODE_ENV === 'production' && !configured) {
+    throw new Error('BANK_ENCRYPTION_KEY environment variable is required in production');
+  }
+  const hexKey = configured || DEFAULT_DEV_KEY;
   if (hexKey.length !== 64) {
     throw new Error('BANK_ENCRYPTION_KEY must be a 64-character hex string (32 bytes / 256 bits)');
   }

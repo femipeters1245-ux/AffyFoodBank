@@ -1,39 +1,43 @@
-# -----------------------------------------------------------------------------
-# Vercel Environment Variables Reference
-# Set ALL of these in the Vercel dashboard:
-#   Project → Settings → Environment Variables
-# -----------------------------------------------------------------------------
-
-# -- Database (Supabase) -------------------------------------------------------
-# Your Supabase project → Settings → Database → Connection string (URI mode)
-# Use the "pooled" connection string (port 6543) for serverless functions.
-DATABASE_URL=postgresql://postgres:<PASSWORD>@<HOST>:6543/<DATABASE>?pgbouncer=true
-
-# -- Auth ----------------------------------------------------------------------
-JWT_SECRET=<generate a long random string, e.g. openssl rand -hex 64>
+# Copy these NAMES into Vercel Project Settings → Environment Variables.
+# Never commit real secrets. Values below are placeholders only.
+NODE_ENV=production
+PORT=4000
+BASE_URL=https://www.affyfoodbank.com.ng
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require
+JWT_SECRET=<generate-a-strong-random-64-char-secret>
 JWT_EXPIRES_IN=7d
 BCRYPT_SALT_ROUNDS=12
+# Comma-separated exact origins only. No wildcards.
+CORS_ORIGIN=https://www.affyfoodbank.com.ng,https://affyfoodbank.com.ng
 
-# -- CORS ----------------------------------------------------------------------
-# Set this to your production Vercel domain.
-CORS_ORIGIN=https://affy-food-bank-czt6.vercel.app
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_ANON_KEY=<supabase-anon-key>
+SUPABASE_SERVICE_ROLE_KEY=<supabase-service-role-key>
 
-# -- TransactPay Payment Gateway (https://merchant.transactpay.ai) -------------
-# All 4 keys are REQUIRED for live payments to work:
-#   PUBLIC_KEY  = used in API request headers (api-key)
-#   SECRET_KEY  = same as API_KEY, used for server-side verification
-#   API_KEY     = same as SECRET_KEY (duplicate for compatibility)
-#   ENCRYPTION_KEY = 4096-bit RSA XML public key (base64) for payload encryption
-TRANSACTPAY_PUBLIC_KEY=PGW-PUBLICKEY-493151248075433389622408C227C1E2
-TRANSACTPAY_SECRET_KEY=PGW-SECRETKEY-620CFCCDDDFC4D06B002F0E2598E2F21
-TRANSACTPAY_API_KEY=PGW-SECRETKEY-620CFCCDDDFC4D06B002F0E2598E2F21
-TRANSACTPAY_ENCRYPTION_KEY=NDA5NiE8UlNBS2V5VmFsdWU+...
+# TransactPay — keep environment TEST until launch is explicitly approved
+TRANSACTPAY_ENVIRONMENT=TEST
+TRANSACTPAY_BASE_URL=https://payment-api-service.transactpay.ai
+TRANSACTPAY_PUBLIC_KEY=<transactpay-public-key>
+TRANSACTPAY_SECRET_KEY=<transactpay-secret-key>
+TRANSACTPAY_API_KEY=<transactpay-api-key>
+TRANSACTPAY_ENCRYPTION_KEY=<transactpay-encryption-key>
+TRANSACTPAY_WEBHOOK_SECRET=<generate-a-strong-random-webhook-secret>
+TRANSACTPAY_CALLBACK_URL=https://www.affyfoodbank.com.ng/api/v1/payments/transactpay/webhook
+TRANSACTPAY_WEBHOOK_URL=https://www.affyfoodbank.com.ng/api/v1/payments/transactpay/webhook
 
-# -- TransactPay Webhook -------------------------------------------------------
-# Register this URL in your TransactPay merchant dashboard:
-# https://affy-food-bank-czt6.vercel.app/api/v1/payments/transactpay/webhook
+# Encrypts stored bank account numbers (64 hex characters / 32 bytes)
+BANK_ENCRYPTION_KEY=<generate-64-hex-characters>
+# Protects the daily payout reconciliation cron endpoint
+CRON_SECRET=<generate-a-strong-random-cron-secret>
 
-# -- Resend Email Service (https://resend.com) ---------------------------------
-RESEND_API_KEY=re_...
+RESEND_API_KEY=re_placeholder
 RESEND_FROM_EMAIL=Affy FoodBank <noreply@affyfoodbank.com.ng>
-ADMIN_EMAIL=affybrand@gmail.com
+ADMIN_EMAIL=admin@affyfoodbank.com.ng
+
+# Frontend build-time variables (Vercel, not server runtime)
+VITE_API_BASE_URL=https://www.affyfoodbank.com.ng
+VITE_APP_NAME=Affy FoodBank
+VITE_APP_URL=https://www.affyfoodbank.com.ng
+VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_ANON_KEY=<supabase-anon-key>
+VITE_TRANSACTPAY_PUBLIC_KEY=<transactpay-public-key>

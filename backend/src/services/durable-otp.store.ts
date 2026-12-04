@@ -49,7 +49,11 @@ async function ensureOtpTable(): Promise<void> {
         "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+    `);
+    await (prisma as any).$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS "OtpVerification_email_idx" ON "OtpVerification"("email");
+    `);
+    await (prisma as any).$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS "OtpVerification_expiresAt_idx" ON "OtpVerification"("expiresAt");
     `);
     tableInitialized = true;
@@ -110,7 +114,10 @@ function persistFallbackFile() {
 }
 
 export function getOtpSecret(): string {
-  const secret = process.env.JWT_SECRET || 'affy-foodbank-secure-jwt-secret-otp-fallback';
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET environment variable is required to hash OTP codes.');
+  }
   return secret;
 }
 

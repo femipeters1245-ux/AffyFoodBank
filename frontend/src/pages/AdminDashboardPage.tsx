@@ -97,10 +97,6 @@ export interface DeliveryFeeSettings {
     updatedAt: string;
     note?: string;
   }>;
-  standardFeeNaira: number;
-  freeDeliveryThresholdNaira: number;
-  expressFeeNaira: number;
-  stateFeesNaira: Record<string, number>;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -117,274 +113,6 @@ export interface TransactionRecord {
   status: 'SUCCESSFUL' | 'PENDING' | 'FAILED';
   date: string;
 }
-
-// Initial rich inventory with live photography
-const INITIAL_PRODUCTS: AdminProduct[] = [
-  {
-    id: 'prod-001',
-    name: 'Premium Royal Stallion Rice (50kg Bag)',
-    description: 'Long grain, stone-free parboiled Nigerian processed rice.',
-    category: 'Grains & Flours',
-    stock: 140,
-    unit: '50kg Bag',
-    priceCents: 7500000,
-    imageUrl: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-002',
-    name: 'Sweet Honey Oloyin Beans (50kg Bag)',
-    description: 'Naturally sweet, fast-cooking unadulterated Nigerian brown beans.',
-    category: 'Grains & Flours',
-    stock: 85,
-    unit: '50kg Bag',
-    priceCents: 9800000,
-    imageUrl: 'https://images.unsplash.com/photo-1551462147-37885acc36f1?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-003',
-    name: 'Original Ijebu White Garri (Paint Rubber / 4kg)',
-    description: 'Crisp, very dry, sand-free with authentic tangy Ijebu punch.',
-    category: 'Grains & Flours',
-    stock: 320,
-    unit: 'Paint Rubber',
-    priceCents: 450000,
-    imageUrl: 'https://images.unsplash.com/photo-1594998893017-36147cbcae05?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-004',
-    name: 'Pure Unadulterated Palm Oil (25L Yellow Keg)',
-    description: 'Fresh thick red oil directly from Edo State farm mills.',
-    category: 'Oils & Fats',
-    stock: 14,
-    unit: '25L Keg',
-    priceCents: 3800000,
-    imageUrl: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=800&q=80',
-    status: 'Low Stock',
-  },
-  {
-    id: 'prod-005',
-    name: 'Benue Giant White Yam (Set of 5 Huge Tubers)',
-    description: 'High-starch, heavy mature Benue tubers.',
-    category: 'Tubers & Roots',
-    stock: 65,
-    unit: 'Bundle (5 Tubers)',
-    priceCents: 1650000,
-    imageUrl: 'https://images.unsplash.com/photo-1590779033100-9f60a05a013d?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-006',
-    name: 'Hand-Peeled Egusi / Melon Seeds (Paint Rubber)',
-    description: 'Machine-sorted, fat, high-oil yield peeled melon seeds.',
-    category: 'Soup Ingredients',
-    stock: 60,
-    unit: 'Paint Rubber',
-    priceCents: 950000,
-    imageUrl: 'https://images.unsplash.com/photo-1508746829417-e6f548d8d6ed?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-007',
-    name: 'Refined Vegetable Cooking Oil (25L Keg)',
-    description: 'Pure, triple-filtered cholesterol-free vegetable oil.',
-    category: 'Oils & Fats',
-    stock: 8,
-    unit: '25L Keg',
-    priceCents: 5200000,
-    imageUrl: 'https://images.unsplash.com/photo-1471193945509-9ad0617afabf?auto=format&fit=crop&w=800&q=80',
-    status: 'Low Stock',
-  },
-  {
-    id: 'prod-008',
-    name: 'Smoked Catfish & Dried Crayfish Bundle',
-    description: 'Kiln-dried Oron crayfish combined with 5 large smoked catfish.',
-    category: 'Soup Ingredients',
-    stock: 35,
-    unit: 'Bundle Pack',
-    priceCents: 1200000,
-    imageUrl: 'https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-];
-
-const INITIAL_CUSTOMERS: CustomerKYC[] = [
-  {
-    id: 'cust-101',
-    name: 'Adebayo Ogunlesi',
-    email: 'customer@affyfoodbank.ng',
-    phone: '0803 234 5678',
-    address: 'Block 4, Flat 12, 1004 Estate, Victoria Island',
-    state: 'Lagos',
-    bvnOrNinMasked: 'NIN: 6819 •••• 4120',
-    kycStatus: 'VERIFIED',
-    kycTier: 'Tier 2 (Full Verified)',
-    walletBalanceCents: 0,
-    ordersCount: 4,
-    registeredDate: '2026-09-15',
-  },
-  {
-    id: 'cust-102',
-    name: 'Chioma Okeke',
-    email: 'chioma.caterers@gmail.com',
-    phone: '0812 456 7890',
-    address: 'Plot 18, Commercial Ave, Sabo, Yaba',
-    state: 'Lagos',
-    bvnOrNinMasked: 'BVN: 2214 •••• 8901',
-    kycStatus: 'VERIFIED',
-    kycTier: 'Tier 2 (Commercial)',
-    walletBalanceCents: 0,
-    ordersCount: 9,
-    registeredDate: '2026-09-22',
-  },
-  {
-    id: 'cust-103',
-    name: 'Ibrahim Danjuma',
-    email: 'ibrahim.d@yahoo.com',
-    phone: '0705 678 1234',
-    address: 'Suite 2B, Gwarinpa Plaza, 3rd Avenue',
-    state: 'Abuja',
-    bvnOrNinMasked: 'NIN: 4402 •••• 7189',
-    kycStatus: 'PENDING',
-    kycTier: 'Tier 1 (Basic)',
-    walletBalanceCents: 0,
-    ordersCount: 1,
-    registeredDate: '2026-10-02',
-  },
-  {
-    id: 'cust-104',
-    name: 'Blessing Adeyemi',
-    email: 'blessing.adeyemi@outlook.com',
-    phone: '0809 111 2233',
-    address: '14 Bodija Market Road',
-    state: 'Oyo (Ibadan)',
-    bvnOrNinMasked: 'BVN: 2228 •••• 1045',
-    kycStatus: 'VERIFIED',
-    kycTier: 'Tier 2 (Full Verified)',
-    walletBalanceCents: 0,
-    ordersCount: 3,
-    registeredDate: '2026-10-06',
-  },
-];
-
-const INITIAL_ORDERS: AdminOrder[] = [
-  {
-    id: 'ord-501',
-    reference: 'TP_1791681333019_cb355f54',
-    customerName: 'Adebayo Ogunlesi',
-    customerPhone: '0803 234 5678',
-    deliveryAddress: 'Block 4, Flat 12, 1004 Estate, Victoria Island',
-    state: 'Lagos',
-    itemsSummary: '1x Royal Stallion Rice (50kg), 2x Palm Oil (25L)',
-    totalAmountCents: 15100000,
-    paymentChannel: 'TransactPay',
-    paymentStatus: 'PAID',
-    deliveryStatus: 'PROCESSING',
-    assignedRider: 'Musa Ibrahim (Dispatch Bike 04)',
-    riderPhone: '0802 888 1234',
-    notes: 'Fragile seal checked. Call gate security upon arrival.',
-    createdAt: '2026-10-11 01:45',
-  },
-  {
-    id: 'ord-502',
-    reference: 'TP_REF_1791679901_842',
-    customerName: 'Chioma Okeke',
-    customerPhone: '0812 456 7890',
-    deliveryAddress: 'Plot 18, Commercial Ave, Sabo, Yaba',
-    state: 'Lagos',
-    itemsSummary: '3x Honey Oloyin Beans (50kg), 5x Ijebu Garri (4kg)',
-    totalAmountCents: 31650000,
-    paymentChannel: 'TransactPay',
-    paymentStatus: 'PAID',
-    deliveryStatus: 'DISPATCHED',
-    assignedRider: 'Emeka Nwosu (Affy Van 02)',
-    riderPhone: '0813 777 9900',
-    notes: 'Out for morning delivery. Priority bulk catering delivery.',
-    createdAt: '2026-10-10 18:20',
-  },
-  {
-    id: 'ord-503',
-    reference: 'WLT_ORD_1791675200',
-    customerName: 'Blessing Adeyemi',
-    customerPhone: '0809 111 2233',
-    deliveryAddress: '14 Bodija Market Road',
-    state: 'Oyo (Ibadan)',
-    itemsSummary: '2x Benue Giant Yam (Bundle 5), 1x Egusi Melon (Rubber)',
-    totalAmountCents: 4250000,
-    paymentChannel: 'Wallet',
-    paymentStatus: 'PAID',
-    deliveryStatus: 'DELIVERED',
-    assignedRider: 'Suleiman Alabi (Ibadan Hub)',
-    riderPhone: '0805 222 3344',
-    notes: 'Recipient signed and received at warehouse depot.',
-    createdAt: '2026-10-09 14:10',
-  },
-];
-
-const INITIAL_TRANSACTIONS: TransactionRecord[] = [
-  {
-    id: 'tx-901',
-    reference: 'TP_1791681333019_cb355f54',
-    customerName: 'Adebayo Ogunlesi',
-    customerEmail: 'customer@affyfoodbank.ng',
-    channel: 'TransactPay Gateway (Card/USSD)',
-    type: 'FOODSTUFF_PURCHASE',
-    amountCents: 15100000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-11 01:45',
-  },
-  {
-    id: 'tx-902',
-    reference: 'TP_REF_1791679901_842',
-    customerName: 'Chioma Okeke',
-    customerEmail: 'chioma.caterers@gmail.com',
-    channel: 'TransactPay Virtual Account (Wema Bank)',
-    type: 'FOODSTUFF_PURCHASE',
-    amountCents: 31650000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-10 18:20',
-  },
-  {
-    id: 'tx-903',
-    reference: 'WLT_ORD_1791675200',
-    customerName: 'Blessing Adeyemi',
-    customerEmail: 'blessing.adeyemi@outlook.com',
-    channel: 'Affy Digital Wallet Ledger',
-    type: 'FOODSTUFF_PURCHASE',
-    amountCents: 4250000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-09 14:10',
-  },
-  {
-    id: 'tx-904',
-    reference: 'SAV_DEP_1791671100',
-    customerName: 'Ibrahim Danjuma',
-    customerEmail: 'ibrahim.d@yahoo.com',
-    channel: 'TransactPay Auto-Debit',
-    type: 'SAVINGS_CONTRIBUTION',
-    amountCents: 2000000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-08 09:30',
-  },
-  {
-    id: 'tx-905',
-    reference: 'WLT_TOP_1791669000',
-    customerName: 'Adebayo Ogunlesi',
-    customerEmail: 'customer@affyfoodbank.ng',
-    channel: 'TransactPay Card Payment (Mastercard)',
-    type: 'WALLET_TOPUP',
-    amountCents: 5000000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-07 16:45',
-  },
-];
 
 export const AdminDashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -428,9 +156,9 @@ export const AdminDashboardPage: React.FC = () => {
   }>>([]);
   const [itemSearch, setItemSearch] = useState('');
 
-  const [customers, setCustomers] = useState<CustomerKYC[]>(INITIAL_CUSTOMERS);
-  const [orders, setOrders] = useState<AdminOrder[]>(INITIAL_ORDERS);
-  const [transactions, setTransactions] = useState<TransactionRecord[]>(INITIAL_TRANSACTIONS);
+  const [customers, setCustomers] = useState<CustomerKYC[]>([]);
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [stats, setStats] = useState<{
     totalProducts: number;
     totalCustomers: number;
@@ -927,13 +655,13 @@ export const AdminDashboardPage: React.FC = () => {
       setProducts(data.map(mapToAdminProduct));
       setCategories(cats);
       setUnits(unitList);
-      if (Array.isArray(customerList) && customerList.length > 0) {
+      if (Array.isArray(customerList)) {
         setCustomers(customerList);
       }
-      if (Array.isArray(orderList) && orderList.length > 0) {
+      if (Array.isArray(orderList)) {
         setOrders(orderList);
       }
-      if (Array.isArray(txList) && txList.length > 0) {
+      if (Array.isArray(txList)) {
         setTransactions(txList);
       }
       if (statsData) {
@@ -1012,29 +740,16 @@ export const AdminDashboardPage: React.FC = () => {
       const saved = localStorage.getItem('affy_delivery_fee_config');
       if (saved) {
         const p = JSON.parse(saved);
-        return {
-          withinZoneFeeNaira: (p.withinZoneFeeCents ?? 70000) / 100,
-          outsideZoneFeeNaira: (p.outsideZoneFeeCents ?? 80000) / 100,
-          pricingVersion: p.pricingVersion ?? 1,
-          pricingHistory: Array.isArray(p.pricingHistory) ? p.pricingHistory : [],
-          standardFeeNaira: (p.standardFeeCents ?? 150000) / 100,
-          freeDeliveryThresholdNaira: (p.freeDeliveryThresholdCents ?? 5000000) / 100,
-          expressFeeNaira: (p.expressFeeCents ?? 250000) / 100,
-          stateFeesNaira: {
-            'Ilesa Central (Roundabout, Isokun, Imo)': (p.stateFees?.['Ilesa Central (Roundabout, Isokun, Imo)'] ?? 120000) / 100,
-            'Ilesa West (Breweries, Omi Aladiye, Ereja)': (p.stateFees?.['Ilesa West (Breweries, Omi Aladiye, Ereja)'] ?? 150000) / 100,
-            'Ilesa East (Grammar School, Bolorunduro, Irojo)': (p.stateFees?.['Ilesa East (Grammar School, Bolorunduro, Irojo)'] ?? 150000) / 100,
-            'Ijebu-Jesa / Oriade': (p.stateFees?.['Ijebu-Jesa / Oriade'] ?? 200000) / 100,
-            'Ipetu-Ijesha': (p.stateFees?.['Ipetu-Ijesha'] ?? 250000) / 100,
-            'Ibokun / Obokun': (p.stateFees?.['Ibokun / Obokun'] ?? 220000) / 100,
-            'Osogbo (State Capital)': (p.stateFees?.['Osogbo (State Capital)'] ?? 300000) / 100,
-            'Ile-Ife (Campus & Town)': (p.stateFees?.['Ile-Ife (Campus & Town)'] ?? 300000) / 100,
-            'Other Osun State Locations': (p.stateFees?.['Other Osun State Locations'] ?? 350000) / 100,
-            Default: (p.stateFees?.Default ?? 150000) / 100,
-          },
-          updatedAt: p.updatedAt,
-          updatedBy: p.updatedBy,
-        };
+        if (typeof p.withinZoneFeeCents === 'number' && typeof p.outsideZoneFeeCents === 'number') {
+          return {
+            withinZoneFeeNaira: p.withinZoneFeeCents / 100,
+            outsideZoneFeeNaira: p.outsideZoneFeeCents / 100,
+            pricingVersion: p.pricingVersion ?? 1,
+            pricingHistory: Array.isArray(p.pricingHistory) ? p.pricingHistory : [],
+            updatedAt: p.updatedAt,
+            updatedBy: p.updatedBy,
+          };
+        }
       }
     } catch {}
     return {
@@ -1042,46 +757,21 @@ export const AdminDashboardPage: React.FC = () => {
       outsideZoneFeeNaira: 800,
       pricingVersion: 1,
       pricingHistory: [],
-      standardFeeNaira: 1500,
-      freeDeliveryThresholdNaira: 50000,
-      expressFeeNaira: 2500,
-      stateFeesNaira: {
-        'Ilesa Central (Roundabout, Isokun, Imo)': 1200,
-        'Ilesa West (Breweries, Omi Aladiye, Ereja)': 1500,
-        'Ilesa East (Grammar School, Bolorunduro, Irojo)': 1500,
-        'Ijebu-Jesa / Oriade': 2000,
-        'Ipetu-Ijesha': 2500,
-        'Ibokun / Obokun': 2200,
-        'Osogbo (State Capital)': 3000,
-        'Ile-Ife (Campus & Town)': 3000,
-        'Other Osun State Locations': 3500,
-        Default: 1500,
-      },
     };
   });
 
   const [savingDeliveryFee, setSavingDeliveryFee] = useState(false);
 
-  // Sync delivery config from backend
+  // Sync delivery config from backend (single source of truth)
   useEffect(() => {
     adminApi.getDeliveryFee()
       .then((res: any) => {
-        if (res && (typeof res.withinZoneFeeCents === 'number' || typeof res.standardFeeCents === 'number')) {
-          const loadedStateFees: Record<string, number> = {};
-          if (res.stateFees && typeof res.stateFees === 'object') {
-            for (const [k, v] of Object.entries(res.stateFees)) {
-              loadedStateFees[k] = Number(v) / 100;
-            }
-          }
+        if (res && typeof res.withinZoneFeeCents === 'number') {
           const loaded: DeliveryFeeSettings = {
-            withinZoneFeeNaira: (res.withinZoneFeeCents ?? 70000) / 100,
+            withinZoneFeeNaira: res.withinZoneFeeCents / 100,
             outsideZoneFeeNaira: (res.outsideZoneFeeCents ?? 80000) / 100,
             pricingVersion: res.pricingVersion ?? 1,
             pricingHistory: Array.isArray(res.pricingHistory) ? res.pricingHistory : [],
-            standardFeeNaira: (res.standardFeeCents ?? 150000) / 100,
-            freeDeliveryThresholdNaira: (res.freeDeliveryThresholdCents ?? 5000000) / 100,
-            expressFeeNaira: (res.expressFeeCents ?? 250000) / 100,
-            stateFeesNaira: Object.keys(loadedStateFees).length > 0 ? loadedStateFees : deliveryConfig.stateFeesNaira,
             updatedAt: res.updatedAt,
             updatedBy: res.updatedBy,
           };
@@ -1091,10 +781,6 @@ export const AdminDashboardPage: React.FC = () => {
             outsideZoneFeeCents: res.outsideZoneFeeCents,
             pricingVersion: res.pricingVersion,
             pricingHistory: res.pricingHistory,
-            standardFeeCents: res.standardFeeCents,
-            freeDeliveryThresholdCents: res.freeDeliveryThresholdCents,
-            expressFeeCents: res.expressFeeCents,
-            stateFees: res.stateFees,
             updatedAt: res.updatedAt,
             updatedBy: res.updatedBy,
           }));
@@ -1109,9 +795,6 @@ export const AdminDashboardPage: React.FC = () => {
     e.preventDefault();
     const withinZone = Number(deliveryConfig.withinZoneFeeNaira);
     const outsideZone = Number(deliveryConfig.outsideZoneFeeNaira);
-    const standard = Number(deliveryConfig.standardFeeNaira);
-    const threshold = Number(deliveryConfig.freeDeliveryThresholdNaira);
-    const express = Number(deliveryConfig.expressFeeNaira);
 
     if (isNaN(withinZone) || withinZone < 0 || withinZone > 50000) {
       showToast('⚠️ Within-zone fee must be a non-negative number up to ₦50,000');
@@ -1121,31 +804,11 @@ export const AdminDashboardPage: React.FC = () => {
       showToast('⚠️ Outside-zone fee must be a non-negative number up to ₦50,000');
       return;
     }
-    if (isNaN(standard) || standard < 0 || standard > 500000) {
-      showToast('⚠️ Standard fee must be a non-negative number up to ₦500,000');
-      return;
-    }
-    if (isNaN(threshold) || threshold < 0 || threshold > 5000000) {
-      showToast('⚠️ Free delivery threshold must be a non-negative number up to ₦5,000,000');
-      return;
-    }
-    if (isNaN(express) || express < 0 || express > 500000) {
-      showToast('⚠️ Express fee must be a non-negative number up to ₦500,000');
-      return;
-    }
 
     setSavingDeliveryFee(true);
     const payload = {
       withinZoneFeeCents: Math.round(withinZone * 100),
       outsideZoneFeeCents: Math.round(outsideZone * 100),
-      standardFeeCents: Math.round(standard * 100),
-      freeDeliveryThresholdCents: Math.round(threshold * 100),
-      expressFeeCents: Math.round(express * 100),
-      stateFees: Object.entries(deliveryConfig.stateFeesNaira).reduce((acc, [k, v]) => {
-        const val = Number(v);
-        acc[k] = Math.round((isNaN(val) || val < 0 ? 0 : val) * 100);
-        return acc;
-      }, {} as Record<string, number>),
     };
 
     try {
@@ -1639,7 +1302,7 @@ export const AdminDashboardPage: React.FC = () => {
           >
             <span>⚙️ Set Delivery Fees</span>
             <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full text-[10px] font-bold">
-              ₦{Number(deliveryConfig.standardFeeNaira).toLocaleString()}
+              ₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()} / ₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()}
             </span>
           </button>
         )}
@@ -2459,15 +2122,13 @@ export const AdminDashboardPage: React.FC = () => {
                 <span className="text-lg">🚚</span>
                 <div>
                   <div className="text-xs font-bold text-slate-800">
-                    Standard Customer Delivery Fee:{' '}
+                    Delivery Fees:{' '}
                     <span className="text-emerald-700 font-black">
-                      ₦{Number(deliveryConfig.standardFeeNaira).toLocaleString()}
+                      ₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()} within-zone
                     </span>
-                    {deliveryConfig.freeDeliveryThresholdNaira > 0 && (
-                      <span className="ml-2 text-[11px] text-slate-500 font-semibold">
-                        (Free on orders over ₦{Number(deliveryConfig.freeDeliveryThresholdNaira).toLocaleString()})
-                      </span>
-                    )}
+                    <span className="ml-2 text-slate-500 font-semibold">
+                      / ₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()} outside-zone
+                    </span>
                   </div>
                   <div className="text-[10px] text-slate-400">
                     Live rates synchronized with customer cart and checkout.

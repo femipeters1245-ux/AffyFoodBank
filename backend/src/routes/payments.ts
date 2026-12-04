@@ -22,6 +22,84 @@ const router = Router();
 const TRANSACTPAY_BASE_URL = 'https://payment-api-service.transactpay.ai';
 
 /**
+ * Resolve cart lines from the database so the client can never dictate price.
+ * Every item must reference an active product; quantity must be a positive integer.
+ */
+async function resolveAuthoritativeItems(items: any[]): Promise<Array<{
+  productId: string;
+  name: string;
+  quantity: number;
+  priceCents: number;
+  unitId: string | null;
+}>> {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new BadRequestError('At least one product is required to create an order');
+  }
+
+  const resolved: Array<{
+    productId: string;
+    name: string;
+    quantity: number;
+    priceCents: number;
+    unitId: string | null;
+  }> = [];
+  const seen = new Set<string>();
+
+  for (const raw of items) {
+    const productId = typeof raw?.productId === 'string' ? raw.productId.trim() : '';
+    const quantity = Math.floor(Number(raw?.quantity));
+
+    if (!productId) {
+      throw new BadRequestError('Every order item must include a valid productId');
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1000) {
+      throw new BadRequestError(`Invalid quantity for product ${productId}`);
+    }
+    if (seen.has(productId)) {
+      throw new BadRequestError(`Duplicate product in cart: ${productId}`);
+    }
+
+    let product: any = null;
+    try {
+      product = await prisma.product.findUnique({ where: { id: productId } });
+    } catch {
+      // Prisma unavailable — fall back to Supabase below
+    }
+
+    if (!product) {
+      const { supabaseAdmin } = await import('../services/supabase-admin.service');
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('Product')
+          .select('id, name, priceCents, unitId, isActive')
+          .eq('id', productId)
+          .maybeSingle();
+        product = data;
+      }
+    }
+
+    if (!product) {
+      throw new BadRequestError(`Product ${productId} was not found`);
+    }
+    if (product.isActive === false) {
+      throw new BadRequestError(`Product ${product.name || productId} is no longer available`);
+    }
+
+    seen.add(productId);
+    resolved.push({
+      productId: product.id,
+      name: product.name || 'Raw Foodstuff',
+      quantity,
+      priceCents: Number(product.priceCents || 0),
+      unitId: product.unitId ?? null,
+    });
+  }
+
+  return resolved;
+}
+
+
+/**
  * Encrypt payload for TransactPay using their 4096-bit RSA XML Public Key
  * As documented in https://transactpay.readme.io/reference/encryption.md
  */
@@ -161,18 +239,19 @@ async function recordOrderInDatabase(params: {
         priceAtPurchaseCents: bigint;
       }> = [];
       for (const it of (items || [])) {
-        let validProduct = it.productId ? await prisma.product.findUnique({ where: { id: it.productId } }) : null;
-        if (!validProduct) {
-          validProduct = await prisma.product.findFirst({ where: { isActive: true } });
-        }
+        const validProduct = it.productId
+          ? await prisma.product.findUnique({ where: { id: it.productId } })
+          : null;
         if (validProduct) {
           resolvedItems.push({
             id: uuidv4(),
             productId: validProduct.id,
             quantity: it.quantity || 1,
             unitId: validProduct.unitId || defaultUnit.id,
-            priceAtPurchaseCents: BigInt(it.priceCents || 0),
+            priceAtPurchaseCents: BigInt(Number(validProduct.priceCents ?? it.priceCents ?? 0)),
           });
+        } else {
+          console.warn('[Payments DB] Skipping unknown product on order:', it.productId);
         }
       }
 
@@ -263,7 +342,7 @@ async function recordOrderInDatabase(params: {
             currency: 'NGN',
             direction: 'OUT',
             status: status === 'PROCESSING' ? 'SUCCESSFUL' : 'PENDING',
-            description: `TransactPay Gateway settlement for order ${orderReference}`,
+            description: `TransactPay Gateway settlement for order ${orderReference} [order:${newOrder.id}]`,
             paymentReference: orderReference,
           },
         });
@@ -316,12 +395,10 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
     const { coverageZoneService } = await import('../services/coverageZone.service');
     const feeConfig = await getDeliveryFeeConfig();
 
-    // 1. Authoritative delivery fee calculation & category validation
-    const resolvedItems = items || [];
-    const itemsSubtotalCents = resolvedItems.reduce(
-      (s: number, it: any) => s + (Number(it.quantity || 1) * Number(it.priceCents || 0)),
-      0
-    );
+    // 1. Authoritative delivery fee calculation & category validation.
+    // Prices are resolved from the database; client-supplied priceCents is ignored.
+    let resolvedItems: Awaited<ReturnType<typeof resolveAuthoritativeItems>> = [];
+    let itemsSubtotalCents = 0;
 
     let authoritativeDeliveryFeeCents = feeConfig.withinZoneFeeCents;
     let effectiveCategory: 'WITHIN_ZONE' | 'OUTSIDE_ZONE' = 'WITHIN_ZONE';
@@ -369,6 +446,8 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
       }
 
       authoritativeDeliveryFeeCents = feeConfig.withinZoneFeeCents;
+      resolvedItems = await resolveAuthoritativeItems(items);
+      itemsSubtotalCents = resolvedItems.reduce((s, it) => s + it.quantity * it.priceCents, 0);
     } else if (deliveryCategory === 'OUTSIDE_ZONE') {
       effectiveCategory = 'OUTSIDE_ZONE';
 
@@ -381,6 +460,8 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
       }
 
       authoritativeDeliveryFeeCents = feeConfig.outsideZoneFeeCents;
+      resolvedItems = await resolveAuthoritativeItems(items);
+      itemsSubtotalCents = resolvedItems.reduce((s, it) => s + it.quantity * it.priceCents, 0);
     } else {
       // Legacy caller backward compatibility
       const selectedLocation = (location || (address ? address.split(',').pop() : '') || '').trim();
@@ -391,6 +472,9 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
           'Doorstep delivery is not offered inside UNILESA coverage zones. An approved ADP hostel port must be selected for package pickup.'
         );
       }
+
+      resolvedItems = await resolveAuthoritativeItems(items);
+      itemsSubtotalCents = resolvedItems.reduce((s, it) => s + it.quantity * it.priceCents, 0);
 
       const legacyCalc = await calculateAuthoritativeDeliveryFee(
         itemsSubtotalCents,
@@ -417,7 +501,7 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
 
     const orderReference = `TP_ORD_${Date.now()}_${uuidv4().replace(/-/g, '').slice(0, 8)}`;
     const collectionVerificationCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || 'PGW-PUBLICKEY-493151248075433389622408C227C1E2';
+    const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || '';
     const encKey = process.env.TRANSACTPAY_ENCRYPTION_KEY;
 
     // Customer name split
@@ -471,7 +555,7 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
             name,
             phone,
             address,
-            items,
+            items: resolvedItems,
             status: 'PENDING',
             deliveryCategory: effectiveCategory,
             deliveryFeeCents: authoritativeDeliveryFeeCents,
@@ -506,7 +590,15 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
       }
     }
 
-    // Fallback sandbox simulation if gateway is unreachable
+    // Gateway unavailable. In production we must fail closed rather than hand the
+    // customer a simulated account number that cannot collect real payment.
+    if (process.env.NODE_ENV === 'production') {
+      throw new BadRequestError(
+        'Payment gateway is temporarily unavailable. No order was created and no payment was taken. Please try again shortly.'
+      );
+    }
+
+    // Local development sandbox simulation only.
     await recordOrderInDatabase({
       orderReference,
       amountCents: Math.round(Number(finalAmountNaira) * 100),
@@ -514,7 +606,7 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
       name,
       phone,
       address,
-      items,
+      items: resolvedItems,
       status: 'PENDING',
       deliveryCategory: effectiveCategory,
       deliveryFeeCents: authoritativeDeliveryFeeCents,
@@ -562,7 +654,7 @@ router.post('/transactpay/verify', async (req: Request, res: Response, next: Nex
       throw new BadRequestError('Transaction reference is required');
     }
 
-    const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || 'PGW-PUBLICKEY-493151248075433389622408C227C1E2';
+    const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || '';
     let gatewayVerified = false;
     let gatewayData: any = null;
     let gatewayReachable = false;
@@ -607,12 +699,15 @@ router.post('/transactpay/verify', async (req: Request, res: Response, next: Nex
       gatewayReachable = false;
     }
 
-    // Only treat as verified if the gateway explicitly confirmed it,
-    // OR if the gateway was unreachable (network failure) and reference is ours.
+    // Fail closed: payment is only verified when the gateway explicitly confirms it.
+    // The previous sandbox-reference escape hatch could mark an unpaid order paid
+    // whenever the gateway was unreachable. It is now limited to non-production.
     const isSandboxRef = reference.startsWith('TP_') || reference.startsWith('WLT_');
-    const isVerified = gatewayVerified || (!gatewayReachable && isSandboxRef);
+    const isVerified =
+      gatewayVerified ||
+      (process.env.NODE_ENV !== 'production' && !gatewayReachable && isSandboxRef);
 
-    // Update database records and trigger customer receipt email on successful payment
+    // Update the purchase ledger and linked order only after verified payment.
     if (isVerified) {
       try {
         const existingTx = await prisma.walletTransaction.findUnique({
@@ -621,11 +716,30 @@ router.post('/transactpay/verify', async (req: Request, res: Response, next: Nex
         if (existingTx) {
           await prisma.walletTransaction.update({
             where: { reference },
-            data: { status: 'SUCCESSFUL' },
+            data: {
+              status: 'SUCCESSFUL',
+              providerReference:
+                gatewayData?.paymentReference ||
+                gatewayData?.order?.processorReference ||
+                existingTx.providerReference,
+            },
           });
+
+          // Advance the linked food order from PENDING once money is confirmed.
+          const orderIdMatch = (existingTx.description || '').match(/\[order:([0-9a-fA-F-]{36})\]/);
+          if (orderIdMatch && existingTx.type === 'PURCHASE') {
+            await prisma.order.updateMany({
+              where: { id: orderIdMatch[1], status: 'PENDING' },
+              data: { status: 'PROCESSING' },
+            });
+            await prisma.delivery.updateMany({
+              where: { orderId: orderIdMatch[1], status: 'PENDING' },
+              data: { status: 'READY_FOR_DISPATCH' },
+            });
+          }
         }
       } catch (e: any) {
-        // ignore db errors
+        console.warn('[TransactPay Verify] Could not update order/payment status:', e.message);
       }
 
       // Send Resend confirmation email
@@ -671,7 +785,9 @@ router.post('/transactpay/verify', async (req: Request, res: Response, next: Nex
  */
 function isAuthorizedWebhook(req: Request): boolean {
   const secret = process.env.TRANSACTPAY_WEBHOOK_SECRET;
-  if (!secret) return true; // If not configured yet, pass through to independent API verification
+  // Fail closed: never accept unsigned webhooks in production. Local/development
+  // runs without a configured secret are allowed so sandbox tests remain usable.
+  if (!secret) return process.env.NODE_ENV !== 'production';
   const header =
     req.headers['x-webhook-secret'] ||
     req.headers['x-transactpay-secret'] ||
@@ -1130,9 +1246,20 @@ router.get('/transactpay/payout/status/:clientReference', authenticate, async (r
 
 /**
  * POST /api/v1/payments/transactpay/payout/reconcile-stale
- * Reconciles all pending payouts older than 2 minutes across the system
+ * Reconciles all pending payouts older than 2 minutes across the system.
+ * Restricted to Vercel cron, an explicit CRON_SECRET bearer token, or a valid
+ * webhook secret so it cannot be triggered by anonymous internet traffic.
  */
-router.post('/transactpay/payout/reconcile-stale', async (_req: Request, res: Response, next: NextFunction) => {
+router.post('/transactpay/payout/reconcile-stale', async (req: Request, res: Response, next: NextFunction) => {
+  const cronHeader = req.headers['x-vercel-cron'];
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+
+  const isCron = Boolean(cronHeader) || (cronSecret ? authHeader === cronSecret.trim() : false);
+  if (!isCron && !isAuthorizedWebhook(req)) {
+    return res.status(401).json({ status: 'error', message: 'Unauthorized cron request' });
+  }
+
   try {
     const staleTxs = await prisma.walletTransaction.findMany({
       where: {
@@ -1180,9 +1307,17 @@ router.post('/transactpay/payout/reconcile-stale', async (_req: Request, res: Re
  * Exposes TransactPay public keys and merchant configuration for Standard Kit client integration.
  */
 router.get('/transactpay/config', (_req: Request, res: Response) => {
+  const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY;
+  const encryptionKey = process.env.TRANSACTPAY_ENCRYPTION_KEY;
+  if (!publicKey || !encryptionKey) {
+    return res.status(503).json({
+      status: 'error',
+      message: 'TransactPay is not configured on this deployment',
+    });
+  }
   res.json({
-    publicKey: process.env.TRANSACTPAY_PUBLIC_KEY || 'PGW-PUBLICKEY-493151248075433389622408C227C1E2',
-    encryptionKey: process.env.TRANSACTPAY_ENCRYPTION_KEY || '',
+    publicKey,
+    encryptionKey,
     environment: process.env.TRANSACTPAY_ENVIRONMENT || 'TEST',
     accountName: 'Affy FoodBank',
   });

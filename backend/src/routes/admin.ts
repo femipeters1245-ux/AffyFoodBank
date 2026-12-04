@@ -36,6 +36,26 @@ const requireAdminOrStaff = (req: Request, _res: Response, next: NextFunction) =
 
 router.use(authenticate, requireAdminOrStaff);
 
+// Route-level role gate. Admin/SuperAdmin (and wildcard permission holders) always
+// pass; other staff roles must be explicitly listed for the specific capability.
+const requireRole = (...allowedRoles: string[]) => (
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+) => {
+  const role = req.user?.role;
+  const permissions = req.user?.permissions ?? [];
+  if (
+    role === 'Admin' ||
+    role === 'SuperAdmin' ||
+    permissions.includes('*:*') ||
+    (role && allowedRoles.includes(role))
+  ) {
+    return next();
+  }
+  return next(new ForbiddenError('You do not have permission to perform this action'));
+};
+
 // ─── Food Bundles Management (Supabase-backed package store) ───────────────────
 router.get('/packages', async (_req: Request, res: Response) => {
   const pkgs = await packageService.list({ includeDrafts: true });
@@ -421,7 +441,7 @@ router.get('/customers', async (_req: Request, res: Response, _next: NextFunctio
  * PATCH /api/v1/admin/customers/:id/kyc
  * Update customer KYC verification status (persisted permanently)
  */
-router.patch('/customers/:id/kyc', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/customers/:id/kyc', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
     const { kycStatus, kycTier, notes } = req.body;
@@ -541,9 +561,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
           : 'Foodstuff Pack';
 
         const riderMatch = notes.match(/Rider:\s*([^,]+)/i);
-        const assignedRider = riderMatch ? riderMatch[1].trim() : 'Musa Ibrahim (Dispatch Bike 04)';
+        const assignedRider = riderMatch ? riderMatch[1].trim() : 'Unassigned';
         const riderPhoneMatch = notes.match(/Phone:\s*([0-9\s]+)/i);
-        const riderPhone = riderPhoneMatch ? riderPhoneMatch[1].trim() : '0802 888 1234';
+        const riderPhone = riderPhoneMatch ? riderPhoneMatch[1].trim() : 'N/A';
 
         const snapshot = (typeof o.adpSnapshot === 'object' && o.adpSnapshot !== null) ? o.adpSnapshot : {};
         const deliveryCategory = snapshot.deliveryCategory || (o.adpOperatorId ? 'WITHIN_ZONE' : 'OUTSIDE_ZONE');
@@ -562,7 +582,11 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
           itemsSummary,
           totalAmountCents: Number(o.totalAmountCents || 0),
           paymentChannel: (o.walletId ? 'Wallet' : 'TransactPay') as 'Wallet' | 'TransactPay',
-          paymentStatus: (o.status === 'CANCELLED' ? 'FAILED' : 'PAID') as 'PAID' | 'PENDING' | 'FAILED',
+          paymentStatus: (o.status === 'CANCELLED' || o.status === 'FAILED'
+            ? 'FAILED'
+            : o.status === 'PENDING'
+            ? 'PENDING'
+            : 'PAID') as 'PAID' | 'PENDING' | 'FAILED',
           deliveryStatus: (delivery?.status || o.status || 'PENDING') as any,
           assignedRider,
           riderPhone,
@@ -601,9 +625,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
       : 'Foodstuff Pack';
 
     const riderMatch = notes.match(/Rider:\s*([^,]+)/i);
-    const assignedRider = riderMatch ? riderMatch[1].trim() : 'Musa Ibrahim (Dispatch Bike 04)';
+    const assignedRider = riderMatch ? riderMatch[1].trim() : 'Unassigned';
     const riderPhoneMatch = notes.match(/Phone:\s*([0-9\s]+)/i);
-    const riderPhone = riderPhoneMatch ? riderPhoneMatch[1].trim() : '0802 888 1234';
+    const riderPhone = riderPhoneMatch ? riderPhoneMatch[1].trim() : 'N/A';
 
     const snapshot = (typeof o.adpSnapshot === 'object' && o.adpSnapshot !== null) ? o.adpSnapshot : {};
     const deliveryCategory = snapshot.deliveryCategory || (o.adpOperatorId ? 'WITHIN_ZONE' : 'OUTSIDE_ZONE');
@@ -631,7 +655,11 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
       itemsSummary,
       totalAmountCents: Number(o.totalAmountCents),
       paymentChannel: (o.walletId ? 'Wallet' : 'TransactPay') as 'Wallet' | 'TransactPay',
-      paymentStatus: (o.status === 'CANCELLED' ? 'FAILED' : 'PAID') as 'PAID' | 'PENDING' | 'FAILED',
+      paymentStatus: (o.status === 'CANCELLED' || o.status === 'FAILED'
+        ? 'FAILED'
+        : o.status === 'PENDING'
+        ? 'PENDING'
+        : 'PAID') as 'PAID' | 'PENDING' | 'FAILED',
       deliveryStatus: (o.delivery?.status || o.status || 'PENDING') as any,
       assignedRider,
       riderPhone,
@@ -647,7 +675,7 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
  * PATCH /api/v1/admin/orders/:id/delivery
  * Manually update delivery status and dispatch notes
  */
-router.patch('/orders/:id/delivery', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/orders/:id/delivery', requireRole('LogisticsStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
     const { status, riderName, riderPhone, notes } = req.body;
@@ -788,7 +816,7 @@ router.patch('/orders/:id/delivery', async (req: Request, res: Response, next: N
  * GET /api/v1/admin/transactions
  * Complete database records of all transactions made
  */
-router.get('/transactions', async (_req: Request, res: Response, _next: NextFunction) => {
+router.get('/transactions', requireRole('FinanceStaff'), async (_req: Request, res: Response, _next: NextFunction) => {
   let rawTransactions: any[] = [];
   try {
     rawTransactions = await prisma.walletTransaction.findMany({
@@ -948,7 +976,7 @@ router.get('/adp/applications/:id', async (req: Request, res: Response, next: Ne
  * GET /api/v1/admin/adp/applications/:id/doc-url
  * Returns short-lived signed URL for officer to view student ID doc
  */
-router.get('/adp/applications/:id/doc-url', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/adp/applications/:id/doc-url', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub || 'system';
@@ -967,7 +995,7 @@ router.get('/adp/applications/:id/doc-url', async (req: Request, res: Response, 
  * Securely reveals decrypted bank account details for Finance & Administrator staff.
  * Every invocation is immutably logged to AuditLog.
  */
-router.get('/adp/applications/:id/bank-details', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/adp/applications/:id/bank-details', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -996,7 +1024,7 @@ router.get('/adp/applications/:id/bank-details', async (req: Request, res: Respo
  * POST /api/v1/admin/adp/applications/:id/verify-bank
  * Triggers a live server-side TransactPay name enquiry re-verification for an operator.
  */
-router.post('/adp/applications/:id/verify-bank', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/applications/:id/verify-bank', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1025,7 +1053,7 @@ router.post('/adp/applications/:id/verify-bank', async (req: Request, res: Respo
  * POST /api/v1/admin/adp/applications/:id/approve-bank
  * Allows Finance or Admin to manually approve bank details for payouts.
  */
-router.post('/adp/applications/:id/approve-bank', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/applications/:id/approve-bank', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1054,7 +1082,7 @@ router.post('/adp/applications/:id/approve-bank', async (req: Request, res: Resp
  * PATCH /api/v1/admin/adp/applications/:id/track
  * Verify an individual track (STUDENT | HOSTEL | PAYMENT)
  */
-router.patch('/adp/applications/:id/track', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/track', requireRole('LogisticsStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1083,7 +1111,7 @@ router.patch('/adp/applications/:id/track', async (req: Request, res: Response, 
  * PATCH /api/v1/admin/adp/applications/:id/approve
  * Final approval and activation of ADP delivery port
  */
-router.patch('/adp/applications/:id/approve', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/approve', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1110,7 +1138,7 @@ router.patch('/adp/applications/:id/approve', async (req: Request, res: Response
  * PATCH /api/v1/admin/adp/applications/:id/reject
  * Reject an ADP delivery port application with mandatory reason
  */
-router.patch('/adp/applications/:id/reject', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/reject', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1137,7 +1165,7 @@ router.patch('/adp/applications/:id/reject', async (req: Request, res: Response,
  * PATCH /api/v1/admin/adp/applications/:id/reopen
  * Reopen a rejected ADP application so the applicant can submit one correction
  */
-router.patch('/adp/applications/:id/reopen', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/reopen', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1164,7 +1192,7 @@ router.patch('/adp/applications/:id/reopen', async (req: Request, res: Response,
  * PATCH /api/v1/admin/adp/applications/:id/reactivate
  * Reactivate a blocked or rejected ADP delivery port
  */
-router.patch('/adp/applications/:id/reactivate', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/reactivate', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1191,7 +1219,7 @@ router.patch('/adp/applications/:id/reactivate', async (req: Request, res: Respo
  * PATCH /api/v1/admin/adp/applications/:id/suspend
  * Suspend an active ADP delivery port
  */
-router.patch('/adp/applications/:id/suspend', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/suspend', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1218,7 +1246,7 @@ router.patch('/adp/applications/:id/suspend', async (req: Request, res: Response
  * PATCH /api/v1/admin/adp/applications/:id/block
  * Block an operator permanently
  */
-router.patch('/adp/applications/:id/block', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/adp/applications/:id/block', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1247,7 +1275,7 @@ router.patch('/adp/applications/:id/block', async (req: Request, res: Response, 
  * GET /api/v1/admin/adp/rates
  * List active compensation rates
  */
-router.get('/adp/rates', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/adp/rates', requireRole('FinanceStaff'), async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const rates = await adpCompensationService.listCompensationRates();
@@ -1264,7 +1292,7 @@ router.get('/adp/rates', async (_req: Request, res: Response, next: NextFunction
  * POST /api/v1/admin/adp/rates
  * Configure compensation rate per collection (Admin/Finance only)
  */
-router.post('/adp/rates', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/rates', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const { coverageZoneId, ratePerCollectionCents } = req.body;
@@ -1288,7 +1316,7 @@ router.post('/adp/rates', async (req: Request, res: Response, next: NextFunction
  * GET /api/v1/admin/adp/earnings
  * List collection earnings for Finance review
  */
-router.get('/adp/earnings', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/adp/earnings', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const { operatorId, status } = req.query;
@@ -1310,7 +1338,7 @@ router.get('/adp/earnings', async (req: Request, res: Response, next: NextFuncti
  * GET /api/v1/admin/adp/payout-batches
  * List all ADP payout batches for Finance verification and tracking
  */
-router.get('/adp/payout-batches', async (_req: Request, res: Response, next: NextFunction) => {
+router.get('/adp/payout-batches', requireRole('FinanceStaff'), async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const batches = await adpCompensationService.listPayoutBatches();
@@ -1328,7 +1356,7 @@ router.get('/adp/payout-batches', async (_req: Request, res: Response, next: Nex
  * POST /api/v1/admin/adp/payout-batches
  * Create payout batch locking earnings
  */
-router.post('/adp/payout-batches', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/payout-batches', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const officerUserId = req.user?.sub;
@@ -1354,7 +1382,7 @@ router.post('/adp/payout-batches', async (req: Request, res: Response, next: Nex
  * POST /api/v1/admin/adp/payout-batches/:id/execute
  * Execute payout batch via TransactPay or Manual transfer
  */
-router.post('/adp/payout-batches/:id/execute', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/payout-batches/:id/execute', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const officerUserId = req.user?.sub;
@@ -1370,7 +1398,7 @@ router.post('/adp/payout-batches/:id/execute', async (req: Request, res: Respons
  * POST /api/v1/admin/adp/payout-batches/:id/verify
  * Verify a pending TransactPay payout batch via requery
  */
-router.post('/adp/payout-batches/:id/verify', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/payout-batches/:id/verify', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const result = await adpCompensationService.verifyPayoutBatch(req.params.id);
