@@ -1,7 +1,6 @@
 // frontend/src/components/MobileBottomNav.tsx
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 
 export const MobileBottomNav: React.FC = () => {
