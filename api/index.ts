@@ -20,8 +20,12 @@ if (!process.env.DATABASE_URL) {
     process.env.POSTGRES_URL_NON_POOLING;
 }
 
-// Step 2: No hardcoded credential fallbacks. Fail closed in production when a
-// required secret is missing instead of silently using a committed value.
+// Step 2: Allow SUPABASE_JWT_SECRET alias if JWT_SECRET is not set separately,
+// but never use hardcoded credential fallbacks. Fail closed in production when a
+// required secret is missing.
+if (!process.env.JWT_SECRET && process.env.SUPABASE_JWT_SECRET) {
+  process.env.JWT_SECRET = process.env.SUPABASE_JWT_SECRET;
+}
 const REQUIRED_PRODUCTION_ENV = [
   'DATABASE_URL',
   'JWT_SECRET',

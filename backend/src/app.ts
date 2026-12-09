@@ -79,8 +79,11 @@ app.use(
         (origin.includes('localhost') ||
           origin.includes('127.0.0.1') ||
           origin.endsWith('.vercel.app'));
+      const isPreviewOrigin =
+        process.env.VERCEL_ENV === 'preview' &&
+        origin.endsWith('.vercel.app');
 
-      if (allowed.includes(normalized) || isDevOrigin) {
+      if (allowed.includes(normalized) || isDevOrigin || isPreviewOrigin) {
         return callback(null, true);
       }
       // Omit CORS headers instead of throwing; the browser blocks the response.
