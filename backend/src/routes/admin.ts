@@ -10,6 +10,7 @@ import { sendDeliveryStageUpdateEmail } from '../services/email.service';
 import { systemProductStore } from '../services/system-product.store';
 import { packageService } from '../services/package.service';
 import { supabaseAdmin } from '../services/supabase-admin.service';
+import { auditLogService } from '../services/auditLog.service';
 
 const router = Router();
 
@@ -62,25 +63,25 @@ router.get('/packages', async (_req: Request, res: Response) => {
   res.json(pkgs);
 });
 
-router.post('/packages', async (req: Request, res: Response) => {
+router.post('/packages', requireRole(), async (req: Request, res: Response) => {
   const created = await packageService.create(req.body);
   res.status(201).json(created);
 });
 
-router.put('/packages/:id', async (req: Request, res: Response) => {
+router.put('/packages/:id', requireRole(), async (req: Request, res: Response) => {
   const { id } = req.params;
   const updated = await packageService.update(id, req.body);
   res.json(updated);
 });
 
-router.patch('/packages/:id', async (req: Request, res: Response) => {
+router.patch('/packages/:id', requireRole(), async (req: Request, res: Response) => {
   const { id } = req.params;
   const updated = await packageService.update(id, req.body);
   res.json(updated);
 });
 
 // Replace all items in a bundle and recalculate price from live inventory
-router.put('/packages/:id/items', async (req: Request, res: Response) => {
+router.put('/packages/:id/items', requireRole(), async (req: Request, res: Response) => {
   const { id } = req.params;
   const { items } = req.body;
   if (!Array.isArray(items)) {
@@ -90,11 +91,7 @@ router.put('/packages/:id/items', async (req: Request, res: Response) => {
   res.json(updated);
 });
 
-router.delete('/packages/:id', async (req: Request, res: Response, next: NextFunction) => {
-  const role = req.user?.role;
-  if (role === 'FinanceStaff' || role === 'LogisticsStaff') {
-    return next(new ForbiddenError('Only Administrators can deactivate food bundles'));
-  }
+router.delete('/packages/:id', requireRole(), async (req: Request, res: Response) => {
   const { id } = req.params;
   await packageService.deactivate(id);
   res.json({ message: 'Package deactivated successfully', id, success: true });
@@ -106,7 +103,7 @@ router.get('/products', async (_req: Request, res: Response) => {
   res.json(result.items);
 });
 
-router.post('/products', async (req: Request, res: Response) => {
+router.post('/products', requireRole(), async (req: Request, res: Response) => {
   const { name, description, priceCents, stock, imageUrl, unitId, unitName, categoryId, categoryName } = req.body;
   if (!name || priceCents === undefined) {
     return res.status(400).json({ error: 'Name and price are required' });
@@ -125,32 +122,54 @@ router.post('/products', async (req: Request, res: Response) => {
   res.status(201).json(created);
 });
 
-router.put('/products/:id', async (req: Request, res: Response) => {
+router.put('/products/:id', requireRole(), async (req: Request, res: Response) => {
   const { id } = req.params;
+  const existing = await systemProductStore.getById(id).catch(() => null);
   const updated = await systemProductStore.update(id, req.body);
   packageService.recalculateBundlesContaining(id).catch(() => {});
-  res.json(updated);
-});
-
-router.patch('/products/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const updated = await systemProductStore.update(id, req.body);
-  packageService.recalculateBundlesContaining(id).catch(() => {});
-  res.json(updated);
-});
-
-router.delete('/products/:id', async (req: Request, res: Response, next: NextFunction) => {
-  const role = req.user?.role;
-  if (role === 'FinanceStaff' || role === 'LogisticsStaff') {
-    return next(new ForbiddenError('Only Administrators can delete inventory products'));
+  if (req.body.priceCents !== undefined && Number(existing?.priceCents) !== Number(updated?.priceCents)) {
+    auditLogService.record({
+      actorId: req.user?.sub,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'PRODUCT_PRICE_CHANGED',
+      entityType: 'Product',
+      entityId: id,
+      oldValue: { name: existing?.name, priceCents: existing?.priceCents ?? null },
+      newValue: { name: updated?.name, priceCents: updated?.priceCents ?? Number(req.body.priceCents) },
+    });
   }
+  res.json(updated);
+});
+
+router.patch('/products/:id', requireRole(), async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const existing = await systemProductStore.getById(id).catch(() => null);
+  const updated = await systemProductStore.update(id, req.body);
+  packageService.recalculateBundlesContaining(id).catch(() => {});
+  if (req.body.priceCents !== undefined && Number(existing?.priceCents) !== Number(updated?.priceCents)) {
+    auditLogService.record({
+      actorId: req.user?.sub,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'PRODUCT_PRICE_CHANGED',
+      entityType: 'Product',
+      entityId: id,
+      oldValue: { name: existing?.name, priceCents: existing?.priceCents ?? null },
+      newValue: { name: updated?.name, priceCents: updated?.priceCents ?? Number(req.body.priceCents) },
+    });
+  }
+  res.json(updated);
+});
+
+router.delete('/products/:id', requireRole(), async (req: Request, res: Response) => {
   const { id } = req.params;
   const ok = await systemProductStore.delete(id);
   packageService.recalculateBundlesContaining(id).catch(() => {});
   res.json({ message: 'Product deleted successfully', id, success: ok });
 });
 
-router.post('/products/:id/restock', async (req: Request, res: Response) => {
+router.post('/products/:id/restock', requireRole('LogisticsStaff'), async (req: Request, res: Response) => {
   const { id } = req.params;
   const amount = Number(req.body.amount || 20);
   const updated = await systemProductStore.restock(id, amount);
@@ -272,56 +291,125 @@ function saveKycStore(store: Record<string, any>) {
 
 /**
  * GET /api/v1/admin/stats
- * Overview dashboard KPIs
+ * Overview dashboard KPIs & real-data operational alerts.
+ * Revenue = verified paid marketplace orders only (excludes cancelled, refunded, and all wallet records).
  */
-router.get('/stats', async (_req: Request, res: Response, _next: NextFunction) => {
+router.get('/stats', async (_req: Request, res: Response, next: NextFunction) => {
   try {
-    // 1. Try Prisma first
-    const [totalProducts, totalCustomers, totalOrders] = await Promise.all([
-      prisma.product.count({ where: { isActive: true } }),
-      prisma.customerProfile.count(),
-      prisma.order.count(),
-    ]);
+    let ordersList: any[] = [];
+    let totalProducts = 0;
+    let lowStockItems = 0;
+    let totalCustomers = 0;
+    let publishedBundles = 0;
+    let totalBundles = 0;
+    let pendingAdpApprovals = 0;
+    let activeZones = 0;
+    let coveredZones = 0;
+    let paymentsNeedingReconciliation = 0;
 
-    const lowStockItems = await prisma.inventory.count({
-      where: { quantity: { lte: 20 } },
-    });
+    if (supabaseAdmin) {
+      const [pRes, iRes, cRes, oRes, dRes, bRes, adpRes, zRes, fRes] = await Promise.all([
+        supabaseAdmin.from('Product').select('id', { count: 'exact', head: true }).eq('isActive', true),
+        supabaseAdmin.from('Inventory').select('id', { count: 'exact', head: true }).lte('quantity', 20),
+        supabaseAdmin.from('CustomerProfile').select('id', { count: 'exact', head: true }),
+        supabaseAdmin.from('Order').select('id, totalAmountCents, status'),
+        supabaseAdmin.from('Delivery').select('orderId, status'),
+        supabaseAdmin.from('Package').select('id, status'),
+        supabaseAdmin.from('AdpOperator').select('id, status, coverageZoneId'),
+        supabaseAdmin.from('CoverageZone').select('id, isActive'),
+        supabaseAdmin.from('WalletFundingEvent').select('id', { count: 'exact', head: true }).in('status', ['RECEIVED', 'FAILED', 'NEEDS_REVIEW']),
+      ]);
+
+      totalProducts = pRes.count ?? 0;
+      lowStockItems = iRes.count ?? 0;
+      totalCustomers = cRes.count ?? 0;
+      const deliveryMap = new Map((dRes.data || []).map((d: any) => [d.orderId, d.status]));
+      ordersList = (oRes.data || []).map((o: any) => ({
+        ...o,
+        deliveryStatus: deliveryMap.get(o.id) || 'PENDING',
+      }));
+      const pkgs = bRes.data || [];
+      totalBundles = pkgs.length;
+      publishedBundles = pkgs.filter((p: any) => String(p.status || '').toUpperCase() === 'ACTIVE').length;
+
+      const adps = adpRes.data || [];
+      pendingAdpApprovals = adps.filter((a: any) => ['PENDING', 'PENDING_REVIEW', 'SUBMITTED', 'UNDER_REVIEW'].includes(String(a.status || '').toUpperCase())).length;
+      const activeAdpZoneIds = new Set(
+        adps
+          .filter((a: any) => String(a.status || '').toUpperCase() === 'APPROVED' && a.coverageZoneId)
+          .map((a: any) => a.coverageZoneId),
+      );
+      const zones = (zRes.data || []).filter((z: any) => z.isActive !== false);
+      activeZones = zones.length;
+      coveredZones = zones.filter((z: any) => activeAdpZoneIds.has(z.id)).length;
+      paymentsNeedingReconciliation = fRes.count ?? 0;
+    } else {
+      const [pCount, cCount, iCount, oRows] = await Promise.all([
+        prisma.product.count({ where: { isActive: true } }),
+        prisma.customerProfile.count(),
+        prisma.inventory.count({ where: { quantity: { lte: 20 } } }),
+        prisma.order.findMany({ select: { id: true, totalAmountCents: true, status: true, delivery: { select: { status: true } } } }),
+      ]);
+      totalProducts = pCount;
+      totalCustomers = cCount;
+      lowStockItems = iCount;
+      ordersList = oRows.map((o: any) => ({
+        ...o,
+        deliveryStatus: o.delivery?.status || 'PENDING',
+      }));
+    }
+
+    const upper = (v: any) => String(v || '').toUpperCase();
+    const totalOrders = ordersList.length;
+    const pendingOrders = ordersList.filter((o) => upper(o.status) === 'PENDING').length;
+    const paidOrders = ordersList.filter((o) => upper(o.status) === 'PAID' && !['CANCELLED', 'REFUNDED'].includes(upper(o.deliveryStatus))).length;
+    const awaitingProcessingOrders = ordersList.filter((o) => upper(o.status) === 'PAID' && ['PENDING', 'PROCESSING'].includes(upper(o.deliveryStatus))).length;
+    const inTransitOrders = ordersList.filter((o) => ['DISPATCHED', 'IN_TRANSIT'].includes(upper(o.deliveryStatus))).length;
+    const completedOrders = ordersList.filter((o) => upper(o.deliveryStatus) === 'DELIVERED').length;
+    const cancelledOrders = ordersList.filter((o) => upper(o.deliveryStatus) === 'CANCELLED' || upper(o.status) === 'CANCELLED').length;
+    const refundedOrders = ordersList.filter((o) => upper(o.status) === 'REFUNDED' || upper(o.deliveryStatus) === 'REFUNDED').length;
+
+    const revenueCents = ordersList
+      .filter(
+        (o) =>
+          upper(o.status) === 'PAID' &&
+          !['CANCELLED', 'REFUNDED'].includes(upper(o.deliveryStatus)),
+      )
+      .reduce((sum, o) => sum + Number(o.totalAmountCents ?? 0), 0);
+
+    const uncoveredZones = Math.max(0, activeZones - coveredZones);
 
     return res.json({
       totalProducts,
       totalCustomers,
       totalOrders,
+      pendingOrders,
+      paidOrders,
+      awaitingProcessingOrders,
+      inTransitOrders,
+      completedOrders,
+      cancelledOrders,
+      refundedOrders,
+      revenueCents,
+      revenueDefinition: 'Verified paid marketplace orders only (excludes cancelled, refunded, and all wallet archive records).',
       lowStockItems,
+      publishedBundles,
+      totalBundles,
+      pendingAdpApprovals,
+      activeZones,
+      coveredZones,
+      uncoveredZones,
+      paymentsNeedingReconciliation,
+      alerts: {
+        newAdpApplications: pendingAdpApprovals,
+        ordersAwaitingProcessing: awaitingProcessingOrders,
+        paymentsNeedingReconciliation,
+        lowStockItems,
+        uncoveredZones,
+      },
     });
-  } catch {
-    // 2. Resilient fallback to Supabase
-    if (supabaseAdmin) {
-      try {
-        const [pRes, cRes, oRes, iRes] = await Promise.all([
-          supabaseAdmin.from('Product').select('id', { count: 'exact', head: true }).eq('isActive', true),
-          supabaseAdmin.from('CustomerProfile').select('id', { count: 'exact', head: true }),
-          supabaseAdmin.from('Order').select('id', { count: 'exact', head: true }),
-          supabaseAdmin.from('Inventory').select('id', { count: 'exact', head: true }).lte('quantity', 20),
-        ]);
-
-        return res.json({
-          totalProducts: pRes.count ?? 18,
-          totalCustomers: cRes.count ?? 18,
-          totalOrders: oRes.count ?? 0,
-          lowStockItems: iRes.count ?? 3,
-        });
-      } catch (sbErr: any) {
-        console.warn('[admin] Supabase stats query warning:', sbErr.message);
-      }
-    }
-
-    // 3. Static safe fallback
-    res.json({
-      totalProducts: 18,
-      totalCustomers: 18,
-      totalOrders: 0,
-      lowStockItems: 3,
-    });
+  } catch (err) {
+    next(err);
   }
 });
 
@@ -914,12 +1002,32 @@ router.get('/delivery-fee', async (_req: Request, res: Response, next: NextFunct
 router.post('/delivery-fee', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const role = req.user?.role;
-    if (role === 'FinanceStaff') {
+    const permissions = req.user?.permissions ?? [];
+    if (role !== 'Admin' && role !== 'SuperAdmin' && role !== 'LogisticsStaff' && !permissions.includes('*:*')) {
       throw new ForbiddenError('Only Logistics Staff or Administrators can modify delivery fees');
     }
-    const { updateDeliveryFeeConfig } = await import('../services/deliveryFee.service');
+    const { getDeliveryFeeConfig, updateDeliveryFeeConfig } = await import('../services/deliveryFee.service');
+    const previous = await getDeliveryFeeConfig().catch(() => null);
     const userIdentifier = req.user?.email || req.user?.sub || 'Admin/Staff';
     const updated = await updateDeliveryFeeConfig(req.body, userIdentifier);
+    auditLogService.record({
+      actorId: req.user?.sub,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'DELIVERY_FEE_CHANGED',
+      entityType: 'DeliveryFeeConfig',
+      entityId: 'active',
+      oldValue: previous
+        ? {
+            withinZoneFeeCents: previous.withinZoneFeeCents,
+            outsideZoneFeeCents: previous.outsideZoneFeeCents,
+          }
+        : null,
+      newValue: {
+        withinZoneFeeCents: updated.withinZoneFeeCents,
+        outsideZoneFeeCents: updated.outsideZoneFeeCents,
+      },
+    });
     res.json({
       status: 'success',
       message: 'Delivery fee settings updated successfully',
@@ -1053,7 +1161,7 @@ router.post('/adp/applications/:id/verify-bank', requireRole(), async (req: Requ
  * POST /api/v1/admin/adp/applications/:id/approve-bank
  * Allows Finance or Admin to manually approve bank details for payouts.
  */
-router.post('/adp/applications/:id/approve-bank', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/applications/:id/approve-bank', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpOperatorService } = await import('../services/adpOperator.service');
     const officerUserId = req.user?.sub;
@@ -1067,6 +1175,16 @@ router.post('/adp/applications/:id/approve-bank', requireRole(), async (req: Req
       officerUserId,
       officerRole,
       notes,
+    });
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: officerRole,
+      action: 'ADP_BANK_VERIFIED',
+      entityType: 'AdpOperator',
+      entityId: req.params.id,
+      oldValue: { bankVerificationStatus: 'PENDING' },
+      newValue: { bankVerificationStatus: updated?.bankVerificationStatus || 'VERIFIED', notes },
     });
     res.json({
       status: 'success',
@@ -1124,6 +1242,16 @@ router.patch('/adp/applications/:id/approve', requireRole(), async (req: Request
       officerUserId,
       notes,
     });
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_APPROVED',
+      entityType: 'AdpOperator',
+      entityId: req.params.id,
+      oldValue: { status: 'PENDING_REVIEW' },
+      newValue: { status: updated?.status || 'APPROVED', notes },
+    });
     res.json({
       status: 'success',
       message: 'ADP Operator successfully activated',
@@ -1150,6 +1278,16 @@ router.patch('/adp/applications/:id/reject', requireRole(), async (req: Request,
       operatorId: req.params.id,
       officerUserId,
       reason,
+    });
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_REJECTED',
+      entityType: 'AdpOperator',
+      entityId: req.params.id,
+      oldValue: { status: 'PENDING_REVIEW' },
+      newValue: { status: 'REJECTED', reason },
     });
     res.json({
       status: 'success',
@@ -1232,6 +1370,16 @@ router.patch('/adp/applications/:id/suspend', requireRole(), async (req: Request
       officerUserId,
       reason,
     });
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_SUSPENDED',
+      entityType: 'AdpOperator',
+      entityId: req.params.id,
+      oldValue: { status: 'APPROVED' },
+      newValue: { status: 'SUSPENDED', reason },
+    });
     res.json({
       status: 'success',
       message: 'ADP Operator suspended',
@@ -1258,6 +1406,16 @@ router.patch('/adp/applications/:id/block', requireRole(), async (req: Request, 
       operatorId: req.params.id,
       officerUserId,
       reason,
+    });
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_BLOCKED',
+      entityType: 'AdpOperator',
+      entityId: req.params.id,
+      oldValue: { status: 'ACTIVE' },
+      newValue: { status: 'BLOCKED', reason },
     });
     res.json({
       status: 'success',
@@ -1356,7 +1514,7 @@ router.get('/adp/payout-batches', requireRole('FinanceStaff'), async (_req: Requ
  * POST /api/v1/admin/adp/payout-batches
  * Create payout batch locking earnings
  */
-router.post('/adp/payout-batches', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/payout-batches', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const officerUserId = req.user?.sub;
@@ -1367,6 +1525,15 @@ router.post('/adp/payout-batches', requireRole(), async (req: Request, res: Resp
       earningIds,
       channel,
       officerUserId,
+    });
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_PAYOUT_BATCH_CREATED',
+      entityType: 'AdpPayoutBatch',
+      entityId: batch?.id || null,
+      newValue: { operatorId, earningCount: Array.isArray(earningIds) ? earningIds.length : 0, channel },
     });
     res.status(201).json({
       status: 'success',
@@ -1382,12 +1549,21 @@ router.post('/adp/payout-batches', requireRole(), async (req: Request, res: Resp
  * POST /api/v1/admin/adp/payout-batches/:id/execute
  * Execute payout batch via TransactPay or Manual transfer
  */
-router.post('/adp/payout-batches/:id/execute', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/payout-batches/:id/execute', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const officerUserId = req.user?.sub;
     if (!officerUserId) throw new UnauthorizedError('Authentication required');
     const result = await adpCompensationService.executePayoutBatch(req.params.id, officerUserId);
+    auditLogService.record({
+      actorId: officerUserId,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_PAYOUT_EXECUTED',
+      entityType: 'AdpPayoutBatch',
+      entityId: req.params.id,
+      newValue: { status: result?.batchStatus || result?.status || 'EXECUTED' },
+    });
     res.json(result);
   } catch (err) {
     next(err);
@@ -1398,11 +1574,244 @@ router.post('/adp/payout-batches/:id/execute', requireRole(), async (req: Reques
  * POST /api/v1/admin/adp/payout-batches/:id/verify
  * Verify a pending TransactPay payout batch via requery
  */
-router.post('/adp/payout-batches/:id/verify', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
+router.post('/adp/payout-batches/:id/verify', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { adpCompensationService } = await import('../services/adpCompensation.service');
     const result = await adpCompensationService.verifyPayoutBatch(req.params.id);
+    auditLogService.record({
+      actorId: req.user?.sub,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'ADP_PAYOUT_VERIFIED',
+      entityType: 'AdpPayoutBatch',
+      entityId: req.params.id,
+      newValue: { status: result?.status || 'VERIFIED' },
+    });
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── Finance Separation: Marketplace Payments, Refunds & Read-Only Wallet Archive ─
+
+/**
+ * GET /api/v1/admin/finance/payments
+ * Verified & pending marketplace order payments (excludes wallet archive).
+ */
+router.get('/finance/payments', requireRole('FinanceStaff'), async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    let rows: any[] = [];
+    if (supabaseAdmin) {
+      const [{ data: ordersData }, { data: deliveries }, { data: profiles }, { data: users }] = await Promise.all([
+        supabaseAdmin.from('Order').select('*').order('createdAt', { ascending: false }).limit(200),
+        supabaseAdmin.from('Delivery').select('orderId, status, notes'),
+        supabaseAdmin.from('CustomerProfile').select('id, userId'),
+        supabaseAdmin.from('User').select('id, email, firstName, lastName'),
+      ]);
+      const delMap = new Map((deliveries || []).map((d: any) => [d.orderId, d]));
+      const userMap = new Map((users || []).map((u: any) => [u.id, u]));
+      const profMap = new Map((profiles || []).map((p: any) => [p.id, userMap.get(p.userId)]));
+
+      rows = (ordersData || []).map((o: any) => {
+        const u = profMap.get(o.customerProfileId);
+        const del = delMap.get(o.id);
+        return {
+          id: o.id,
+          orderReference: o.orderReference || o.id.slice(0, 8).toUpperCase(),
+          paymentReference: o.paymentReference || o.orderReference || o.id,
+          customerName: u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email : 'Customer',
+          customerEmail: u?.email || '',
+          amountCents: Number(o.totalAmountCents ?? o.totalCents ?? 0),
+          deliveryFeeCents: Number(o.deliveryFeeAppliedCents ?? o.deliveryFeeCents ?? 0),
+          paymentStatus: o.status || 'PENDING',
+          deliveryStatus: del?.status || 'PENDING',
+          channel: o.paymentChannel || 'TransactPay',
+          createdAt: o.createdAt,
+          paidAt: o.paidAt || null,
+        };
+      });
+    }
+    res.json({ status: 'success', data: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/admin/finance/refunds
+ * Refunded or refund-marked marketplace orders.
+ */
+router.get('/finance/refunds', requireRole('FinanceStaff'), async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    let rows: any[] = [];
+    if (supabaseAdmin) {
+      const [{ data: ordersData }, { data: deliveries }] = await Promise.all([
+        supabaseAdmin.from('Order').select('*').order('updatedAt', { ascending: false }).limit(200),
+        supabaseAdmin.from('Delivery').select('orderId, status'),
+      ]);
+      const delMap = new Map((deliveries || []).map((d: any) => [d.orderId, d.status]));
+      rows = (ordersData || [])
+        .map((o: any) => ({
+          id: o.id,
+          orderReference: o.orderReference || o.id.slice(0, 8).toUpperCase(),
+          totalCents: Number(o.totalAmountCents ?? o.totalCents ?? 0),
+          paymentStatus: o.status || 'PENDING',
+          deliveryStatus: delMap.get(o.id) || 'PENDING',
+          updatedAt: o.updatedAt,
+        }))
+        .filter((o: any) =>
+          ['REFUNDED', 'CANCELLED'].includes(String(o.paymentStatus).toUpperCase()) ||
+          ['REFUNDED', 'CANCELLED'].includes(String(o.deliveryStatus).toUpperCase()),
+        );
+    }
+    res.json({ status: 'success', data: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/admin/finance/wallet-archive
+ * Read-only historic wallet ledger archive (zero effect on revenue; no active controls).
+ */
+router.get('/finance/wallet-archive', requireRole('FinanceStaff'), async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    let rows: any[] = [];
+    if (supabaseAdmin) {
+      const [txRes, pRes, uRes] = await Promise.all([
+        supabaseAdmin.from('WalletTransaction').select('*').order('createdAt', { ascending: false }).limit(200),
+        supabaseAdmin.from('CustomerProfile').select('id, userId'),
+        supabaseAdmin.from('User').select('id, email, firstName, lastName'),
+      ]);
+      const userMap = new Map((uRes.data || []).map((u: any) => [u.id, u]));
+      const profMap = new Map((pRes.data || []).map((p: any) => [p.id, userMap.get(p.userId)]));
+      rows = (txRes.data || []).map((t: any) => {
+        const u = profMap.get(t.customerId);
+        return {
+          id: t.id,
+          reference: t.reference,
+          customerName: u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email : 'Customer',
+          customerEmail: u?.email || '',
+          type: t.type,
+          direction: t.direction,
+          amountCents: Number(t.amountCents || 0),
+          status: t.status,
+          description: t.description || '',
+          createdAt: t.createdAt,
+        };
+      });
+    }
+    res.json({ status: 'success', readOnly: true, data: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── Settings: Staff & Roles + Audit Log (Admin-only) ─────────────────────────
+
+/**
+ * GET /api/v1/admin/staff
+ * List staff users and available roles (Admin-only).
+ */
+router.get('/staff', requireRole(), async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!supabaseAdmin) {
+      return res.json({ status: 'success', staff: [], roles: [] });
+    }
+    const [{ data: roles }, { data: users }] = await Promise.all([
+      supabaseAdmin.from('Role').select('id, name, description').order('name'),
+      supabaseAdmin.from('User').select('id, email, firstName, lastName, roleId, isActive, createdAt').order('createdAt', { ascending: false }),
+    ]);
+    const roleMap = new Map((roles || []).map((r: any) => [r.id, r]));
+    const staffRoles = new Set(['Admin', 'SuperAdmin', 'FinanceStaff', 'LogisticsStaff']);
+    const enriched = (users || [])
+      .map((u: any) => {
+        const role = roleMap.get(u.roleId);
+        return {
+          id: u.id,
+          email: u.email,
+          firstName: u.firstName,
+          lastName: u.lastName,
+          roleId: u.roleId,
+          roleName: role?.name || 'Customer',
+          isActive: u.isActive,
+          createdAt: u.createdAt,
+        };
+      })
+      .filter((u: any) => staffRoles.has(u.roleName));
+
+    res.json({ status: 'success', staff: enriched, roles: roles || [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/v1/admin/staff/:id/role
+ * Update a staff user's role (Admin-only; prevents self-modification; audit-logged).
+ */
+router.patch('/staff/:id/role', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const targetUserId = req.params.id;
+    const { roleId } = req.body;
+    if (!roleId) {
+      throw new BadRequestError('roleId is required');
+    }
+    if (req.user?.sub === targetUserId) {
+      throw new ForbiddenError('You cannot modify your own role assignment');
+    }
+    if (!supabaseAdmin) {
+      throw new BadRequestError('Database service unavailable');
+    }
+
+    const [{ data: targetUser }, { data: newRole }, { data: roles }] = await Promise.all([
+      supabaseAdmin.from('User').select('id, email, roleId').eq('id', targetUserId).single(),
+      supabaseAdmin.from('Role').select('id, name').eq('id', roleId).single(),
+      supabaseAdmin.from('Role').select('id, name'),
+    ]);
+
+    if (!targetUser) throw new NotFoundError('Staff user not found');
+    if (!newRole) throw new BadRequestError('Invalid role selected');
+
+    const oldRoleName = (roles || []).find((r: any) => r.id === targetUser.roleId)?.name || null;
+
+    const { error } = await supabaseAdmin
+      .from('User')
+      .update({ roleId: newRole.id, updatedAt: new Date().toISOString() })
+      .eq('id', targetUserId);
+    if (error) throw new BadRequestError(error.message);
+
+    auditLogService.record({
+      actorId: req.user?.sub,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: 'STAFF_ROLE_CHANGED',
+      entityType: 'User',
+      entityId: targetUserId,
+      oldValue: { email: targetUser.email, roleId: targetUser.roleId, roleName: oldRoleName },
+      newValue: { email: targetUser.email, roleId: newRole.id, roleName: newRole.name },
+    });
+
+    res.json({
+      status: 'success',
+      message: `Updated ${targetUser.email} role to ${newRole.name}`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/admin/audit-logs
+ * Read-only audit log for Admins.
+ */
+router.get('/audit-logs', requireRole(), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const limit = Number(req.query.limit || 100);
+    const action = req.query.action ? String(req.query.action) : undefined;
+    const logs = await auditLogService.list(limit, action);
+    res.json({ status: 'success', count: logs.length, data: logs });
   } catch (err) {
     next(err);
   }

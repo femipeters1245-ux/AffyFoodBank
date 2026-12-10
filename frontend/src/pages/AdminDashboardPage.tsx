@@ -131,9 +131,32 @@ export const AdminDashboardPage: React.FC = () => {
     isFinanceStaff ||
     isLogisticsStaff;
 
-  const defaultTab: 'inventory' | 'bundles' | 'kyc' | 'deliveries' | 'delivery-fee' | 'transactions' | 'overview' | 'adp-zones' | 'adp-applications' | 'adp-earnings' =
+  type PortalTab =
+    | 'overview'
+    | 'inventory'
+    | 'bundles'
+    | 'deliveries'
+    | 'dispatch'
+    | 'adp-zones'
+    | 'delivery-fee'
+    | 'adp-applications'
+    | 'adp-operators'
+    | 'adp-earnings'
+    | 'kyc'
+    | 'transactions'
+    | 'finance-refunds'
+    | 'finance-adp-payments'
+    | 'wallet-archive'
+    | 'staff-roles'
+    | 'audit-log';
+
+  const defaultTab: PortalTab =
     isFinanceStaff ? 'transactions' : isLogisticsStaff ? 'deliveries' : 'overview';
-  const [activeTab, setActiveTab] = useState<'inventory' | 'bundles' | 'kyc' | 'deliveries' | 'delivery-fee' | 'transactions' | 'overview' | 'adp-zones' | 'adp-applications' | 'adp-earnings'>(defaultTab);
+  const [activeTab, setActiveTab] = useState<PortalTab>(defaultTab);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('ALL');
+  const [selectedOrderDetail, setSelectedOrderDetail] = useState<AdminOrder | null>(null);
 
   // ─── Products state — sourced exclusively from Supabase ──────────────────────
   const [products, setProducts] = useState<AdminProduct[]>([]);
@@ -163,9 +186,46 @@ export const AdminDashboardPage: React.FC = () => {
     totalProducts: number;
     totalCustomers: number;
     totalOrders: number;
+    pendingOrders?: number;
+    paidOrders?: number;
+    awaitingProcessingOrders?: number;
+    inTransitOrders?: number;
+    completedOrders?: number;
+    cancelledOrders?: number;
+    refundedOrders?: number;
+    revenueCents?: number;
+    revenueDefinition?: string;
     lowStockItems: number;
-    totalCustFundsCents: number;
+    publishedBundles?: number;
+    totalBundles?: number;
+    pendingAdpApprovals?: number;
+    activeZones?: number;
+    coveredZones?: number;
+    uncoveredZones?: number;
+    paymentsNeedingReconciliation?: number;
+    alerts?: {
+      newAdpApplications: number;
+      ordersAwaitingProcessing: number;
+      paymentsNeedingReconciliation: number;
+      lowStockItems: number;
+      uncoveredZones: number;
+    };
+    totalCustFundsCents?: number;
   } | null>(null);
+
+  // ─── Separated Finance, Staff & Audit Log State ─────────────────────────────
+  const [marketplacePayments, setMarketplacePayments] = useState<any[]>([]);
+  const [refundsList, setRefundsList] = useState<any[]>([]);
+  const [walletArchive, setWalletArchive] = useState<any[]>([]);
+  const [financeLoading, setFinanceLoading] = useState(false);
+
+  const [staffList, setStaffList] = useState<any[]>([]);
+  const [rolesList, setRolesList] = useState<any[]>([]);
+  const [staffLoading, setStaffLoading] = useState(false);
+
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditLogsLoading, setAuditLogsLoading] = useState(false);
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('');
 
   // ─── TransactPay Dedicated Funding Events Oversight ─────────────────────────
   const [fundingEvents, setFundingEvents] = useState<any[]>([]);
@@ -510,7 +570,7 @@ export const AdminDashboardPage: React.FC = () => {
   // ─── ADP Rates & Earnings Oversight (Milestone 7) ───────────────────────────
   const [adpRates, setAdpRates] = useState<any[]>([]);
   const [adpRatesLoading, setAdpRatesLoading] = useState(false);
-  const [newRateNaira, setNewRateNaira] = useState<number>(300); // ₦300 default per collection
+  const [newRateNaira, setNewRateNaira] = useState<string>('');
   const [newRateZoneId, setNewRateZoneId] = useState<string>('GLOBAL');
   const [savingRate, setSavingRate] = useState(false);
 
@@ -536,18 +596,20 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleSaveAdpRate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRateNaira || newRateNaira <= 0) {
+    const parsedRate = Number(newRateNaira);
+    if (!parsedRate || parsedRate <= 0) {
       alert('Please enter a valid rate in Naira');
       return;
     }
     try {
       setSavingRate(true);
-      const rateCents = Math.round(newRateNaira * 100);
+      const rateCents = Math.round(parsedRate * 100);
       await adminApi.setAdpRate({
         coverageZoneId: newRateZoneId === 'GLOBAL' ? null : newRateZoneId,
         ratePerCollectionCents: rateCents,
       });
-      showToast(`✓ Compensation rate set to ₦${newRateNaira.toLocaleString()} per completed collection`);
+      showToast(`✓ Compensation rate set to ₦${parsedRate.toLocaleString()} per completed collection`);
+      setNewRateNaira('');
       await loadAdpRates();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Failed to set rate');
@@ -705,11 +767,69 @@ export const AdminDashboardPage: React.FC = () => {
     };
   }, [loadProducts, loadPackages]);
 
-  useEffect(() => {
-    if (activeTab === 'transactions') {
-      loadFundingEvents(fundingFilter === 'NEEDS_REVIEW');
+  const loadFinanceSection = useCallback(async (tab: PortalTab) => {
+    try {
+      setFinanceLoading(true);
+      if (tab === 'transactions') {
+        const data = await adminApi.getFinancePayments();
+        setMarketplacePayments(data);
+        loadFundingEvents(fundingFilter === 'NEEDS_REVIEW');
+      } else if (tab === 'finance-refunds') {
+        const data = await adminApi.getFinanceRefunds();
+        setRefundsList(data);
+      } else if (tab === 'wallet-archive') {
+        const data = await adminApi.getFinanceWalletArchive();
+        setWalletArchive(data);
+      }
+    } catch (e) {
+      console.warn('[Admin] Could not load finance data:', e);
+    } finally {
+      setFinanceLoading(false);
     }
-  }, [activeTab, fundingFilter, loadFundingEvents]);
+  }, [fundingFilter, loadFundingEvents]);
+
+  const loadStaffData = useCallback(async () => {
+    try {
+      setStaffLoading(true);
+      const res = await adminApi.listStaff();
+      setStaffList(res.staff || []);
+      setRolesList(res.roles || []);
+    } catch (e) {
+      console.warn('[Admin] Could not load staff:', e);
+    } finally {
+      setStaffLoading(false);
+    }
+  }, []);
+
+  const loadAuditLogs = useCallback(async (action?: string) => {
+    try {
+      setAuditLogsLoading(true);
+      const rows = await adminApi.listAuditLogs(action || undefined);
+      setAuditLogs(rows);
+    } catch (e) {
+      console.warn('[Admin] Could not load audit logs:', e);
+    } finally {
+      setAuditLogsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'transactions' || activeTab === 'finance-refunds' || activeTab === 'wallet-archive') {
+      loadFinanceSection(activeTab);
+    }
+  }, [activeTab, loadFinanceSection]);
+
+  useEffect(() => {
+    if (activeTab === 'staff-roles') {
+      loadStaffData();
+    }
+  }, [activeTab, loadStaffData]);
+
+  useEffect(() => {
+    if (activeTab === 'audit-log') {
+      loadAuditLogs(auditActionFilter);
+    }
+  }, [activeTab, auditActionFilter, loadAuditLogs]);
 
   useEffect(() => {
     loadZones();
@@ -722,13 +842,13 @@ export const AdminDashboardPage: React.FC = () => {
   }, [activeTab, loadZones]);
 
   useEffect(() => {
-    if (activeTab === 'adp-applications') {
+    if (activeTab === 'adp-applications' || activeTab === 'adp-operators') {
       loadAdpApplications();
     }
   }, [activeTab, loadAdpApplications]);
 
   useEffect(() => {
-    if (activeTab === 'adp-earnings') {
+    if (activeTab === 'adp-earnings' || activeTab === 'finance-adp-payments') {
       loadAdpRates();
       loadAdpEarnings();
     }
@@ -1216,157 +1336,141 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex space-x-2 border-b border-slate-200 pb-3 overflow-x-auto scrollbar-none text-xs font-bold">
-        {/* Executive Overview: Visible to all operational staff */}
+      {/* Mobile Sidebar Toggle Bar */}
+      <div className="lg:hidden flex items-center justify-between bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-2xs">
+        <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Portal Navigation</span>
         <button
-          onClick={() => setActiveTab('overview')}
-          className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-            activeTab === 'overview'
-              ? 'bg-brand-700 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-          }`}
+          type="button"
+          onClick={() => setMobileSidebarOpen((v) => !v)}
+          className="px-3.5 py-2 bg-brand-50 text-brand-700 border border-brand-200 rounded-xl text-xs font-bold min-h-[40px]"
         >
-          <span>📊 Executive Overview</span>
+          {mobileSidebarOpen ? '✕ Close Menu' : '☰ Menu'}
         </button>
-
-        {/* Inventory: Admin, SuperAdmin, LogisticsStaff */}
-        {(isAdminOrSuperAdmin || isLogisticsStaff) && (
-          <button
-            onClick={() => setActiveTab('inventory')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'inventory'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>📦 Inventory & Food Pictures</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{products.length}</span>
-          </button>
-        )}
-
-        {/* Bundles: Admin & SuperAdmin only */}
-        {isAdminOrSuperAdmin && (
-          <button
-            onClick={() => setActiveTab('bundles')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'bundles'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>🍱 Food Bundles & Packages</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{packages.length}</span>
-          </button>
-        )}
-
-        {/* Customer Database & KYC: Admin, SuperAdmin, FinanceStaff */}
-        {(isAdminOrSuperAdmin || isFinanceStaff) && (
-          <button
-            onClick={() => setActiveTab('kyc')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'kyc'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>👥 Customer Database & KYC</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{customers.length}</span>
-          </button>
-        )}
-
-        {/* Delivery & Dispatch: Admin, SuperAdmin, LogisticsStaff */}
-        {(isAdminOrSuperAdmin || isLogisticsStaff) && (
-          <button
-            onClick={() => setActiveTab('deliveries')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'deliveries'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>🚚 Manual Delivery & Dispatch</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{orders.length}</span>
-          </button>
-        )}
-
-        {/* Delivery Fees: Admin, SuperAdmin, LogisticsStaff */}
-        {(isAdminOrSuperAdmin || isLogisticsStaff) && (
-          <button
-            onClick={() => setActiveTab('delivery-fee')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'delivery-fee'
-                ? 'bg-emerald-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>⚙️ Set Delivery Fees</span>
-            <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full text-[10px] font-bold">
-              ₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()} / ₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()}
-            </span>
-          </button>
-        )}
-
-        {/* Transactions: Admin, SuperAdmin, FinanceStaff */}
-        {(isAdminOrSuperAdmin || isFinanceStaff) && (
-          <button
-            onClick={() => setActiveTab('transactions')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'transactions'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>📜 Finance &amp; Settlement Archive</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{transactions.length}</span>
-          </button>
-        )}
-
-        {/* UNILESA Coverage Zones & ADP Network: Admin, SuperAdmin, LogisticsStaff */}
-        {(isAdminOrSuperAdmin || isLogisticsStaff) && (
-          <button
-            onClick={() => setActiveTab('adp-zones')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'adp-zones'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>📍 UNILESA Coverage Zones</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{zones.length}</span>
-          </button>
-        )}
-
-        {/* ADP Partner Applications & Multi-Track Verification: Admin, SuperAdmin, LogisticsStaff */}
-        {(isAdminOrSuperAdmin || isLogisticsStaff) && (
-          <button
-            onClick={() => setActiveTab('adp-applications')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'adp-applications'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>🎓 ADP Partner Applications</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{adpApplications.length}</span>
-          </button>
-        )}
-
-        {/* ADP Earnings & Payout Management: Admin, SuperAdmin, FinanceStaff */}
-        {(isAdminOrSuperAdmin || isFinanceStaff) && (
-          <button
-            onClick={() => setActiveTab('adp-earnings')}
-            className={`px-4 py-2.5 rounded-2xl transition-all flex items-center space-x-2 whitespace-nowrap ${
-              activeTab === 'adp-earnings'
-                ? 'bg-brand-700 text-white shadow-sm'
-                : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-            }`}
-          >
-            <span>💰 ADP Earnings & Payouts</span>
-            <span className="bg-white/20 px-1.5 py-0.2 rounded-full text-[10px]">{adpEarnings.length}</span>
-          </button>
-        )}
       </div>
+
+      {/* Grouped Collapsible Portal Sidebar + Main Content */}
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        <aside
+          className={`${
+            mobileSidebarOpen ? 'block' : 'hidden'
+          } lg:block w-full lg:w-64 shrink-0 bg-white rounded-3xl border border-slate-200 shadow-sm p-3 space-y-2 lg:sticky lg:top-20`}
+          aria-label="Operational Portal Sidebar"
+        >
+          {(
+            [
+              {
+                group: 'Dashboard',
+                visible: true,
+                items: [{ id: 'overview' as PortalTab, label: '📊 Dashboard', visible: true }],
+              },
+              {
+                group: 'Catalogue',
+                visible: isAdminOrSuperAdmin || isLogisticsStaff,
+                items: [
+                  { id: 'inventory' as PortalTab, label: '📦 Products & Inventory', badge: products.length, visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                  { id: 'bundles' as PortalTab, label: '🍱 Commercial Bundles', badge: packages.length, visible: isAdminOrSuperAdmin },
+                ],
+              },
+              {
+                group: 'Orders & Delivery',
+                visible: isAdminOrSuperAdmin || isLogisticsStaff,
+                items: [
+                  { id: 'deliveries' as PortalTab, label: '🛒 Orders', badge: orders.length, visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                  { id: 'dispatch' as PortalTab, label: '🚚 Dispatch', visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                  { id: 'adp-zones' as PortalTab, label: '📍 Delivery Zones', badge: zones.length, visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                  { id: 'delivery-fee' as PortalTab, label: '⚙️ Delivery Fees', visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                ],
+              },
+              {
+                group: 'ADP Network',
+                visible: isAdminOrSuperAdmin || isLogisticsStaff || isFinanceStaff,
+                items: [
+                  { id: 'adp-applications' as PortalTab, label: '🎓 Applications', badge: adpApplications.filter((a: any) => ['PENDING', 'PENDING_REVIEW', 'SUBMITTED', 'UNDER_REVIEW'].includes(String(a.status || '').toUpperCase())).length, visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                  { id: 'adp-operators' as PortalTab, label: '🏪 Operators', visible: isAdminOrSuperAdmin || isLogisticsStaff || isFinanceStaff },
+                  { id: 'adp-zones' as PortalTab, label: '🗺️ Zone Coverage', visible: isAdminOrSuperAdmin || isLogisticsStaff },
+                  { id: 'adp-earnings' as PortalTab, label: '💰 Earnings', badge: adpEarnings.length, visible: isAdminOrSuperAdmin || isFinanceStaff },
+                ],
+              },
+              {
+                group: 'Customers',
+                visible: isAdminOrSuperAdmin || isFinanceStaff,
+                items: [{ id: 'kyc' as PortalTab, label: '👥 Customers', badge: customers.length, visible: isAdminOrSuperAdmin || isFinanceStaff }],
+              },
+              {
+                group: 'Finance',
+                visible: isAdminOrSuperAdmin || isFinanceStaff,
+                items: [
+                  { id: 'transactions' as PortalTab, label: '💳 Marketplace Payments', visible: isAdminOrSuperAdmin || isFinanceStaff },
+                  { id: 'finance-refunds' as PortalTab, label: '↩️ Refunds', visible: isAdminOrSuperAdmin || isFinanceStaff },
+                  { id: 'finance-adp-payments' as PortalTab, label: '🏦 ADP Payments', visible: isAdminOrSuperAdmin || isFinanceStaff },
+                  { id: 'wallet-archive' as PortalTab, label: '📜 Wallet Archive (Read-Only)', visible: isAdminOrSuperAdmin || isFinanceStaff },
+                ],
+              },
+              {
+                group: 'Settings',
+                visible: isAdminOrSuperAdmin,
+                items: [
+                  { id: 'staff-roles' as PortalTab, label: '🛡️ Staff & Roles', visible: isAdminOrSuperAdmin },
+                  { id: 'audit-log' as PortalTab, label: '📋 Audit Log', visible: isAdminOrSuperAdmin },
+                ],
+              },
+            ] as Array<{
+              group: string;
+              visible: boolean;
+              items: Array<{ id: PortalTab; label: string; badge?: number; visible: boolean }>;
+            }>
+          )
+            .filter((sec) => sec.visible && sec.items.some((i) => i.visible))
+            .map((sec) => {
+              const isCollapsed = !!collapsedGroups[sec.group];
+              return (
+                <div key={sec.group} className="border-b border-slate-100 last:border-b-0 pb-2 last:pb-0">
+                  <button
+                    type="button"
+                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [sec.group]: !prev[sec.group] }))}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400 hover:text-slate-700"
+                  >
+                    <span>{sec.group}</span>
+                    <span>{isCollapsed ? '+' : '−'}</span>
+                  </button>
+                  {!isCollapsed && (
+                    <div className="space-y-1 mt-1">
+                      {sec.items
+                        .filter((i) => i.visible)
+                        .map((item, idx) => (
+                          <button
+                            key={`${sec.group}-${item.id}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              setMobileSidebarOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition-all min-h-[40px] ${
+                              activeTab === item.id
+                                ? 'bg-brand-700 text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <span className="truncate">{item.label}</span>
+                            {item.badge !== undefined && (
+                              <span
+                                className={`ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                                  activeTab === item.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </aside>
+
+        <div className="flex-1 min-w-0 w-full space-y-6">
 
       {/* =========================================================================
           TAB 0: EXECUTIVE OVERVIEW & KEY PERFORMANCE INDICATORS
@@ -1374,57 +1478,105 @@ export const AdminDashboardPage: React.FC = () => {
       {activeTab === 'overview' && (
         <div className="space-y-6 animate-fadeIn">
           {/* Top KPIs Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-xs text-slate-500 font-semibold flex items-center gap-1.5">
-                <span>📦</span>
-                <span>Active Foodstuff SKUs</span>
-              </span>
-              <div className="text-2xl font-black text-slate-900">
-                {stats?.totalProducts ?? products.length}
-              </div>
-              <div className="text-[11px] text-emerald-600 font-bold">
-                {products.filter((p) => p.status === 'In Stock').length} in stock · {products.filter((p) => p.status === 'Low Stock').length} low stock
-              </div>
-            </div>
-
-            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-xs text-slate-500 font-semibold flex items-center gap-1.5">
-                <span>👥</span>
-                <span>Registered Customers</span>
-              </span>
-              <div className="text-2xl font-black text-slate-900">
-                {stats?.totalCustomers ?? customers.length}
-              </div>
-              <div className="text-[11px] text-brand-700 font-bold">
-                {customers.filter((c) => c.kycStatus === 'VERIFIED').length} KYC verified users
-              </div>
-            </div>
-
-            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-xs text-slate-500 font-semibold flex items-center gap-1.5">
-                <span>🍱</span>
-                <span>Commercial Food Bundles</span>
-              </span>
+              <span className="text-xs text-slate-500 font-semibold">Marketplace Revenue</span>
               <div className="text-2xl font-black text-emerald-700">
-                {packages.length} Packages
+                {formatNaira(stats?.revenueCents ?? 0)}
               </div>
-              <div className="text-[11px] text-emerald-700 font-medium">
-                {packages.filter((p) => p.status === 'ACTIVE').length} active commercial bundles published
+              <div className="text-[10px] text-slate-500 leading-tight">
+                Verified paid orders only (excludes cancelled, refunded &amp; wallet archive)
               </div>
             </div>
 
             <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
-              <span className="text-xs text-slate-500 font-semibold flex items-center gap-1.5">
-                <span>🚚</span>
-                <span>Total Orders Managed</span>
-              </span>
+              <span className="text-xs text-slate-500 font-semibold">Total Orders</span>
               <div className="text-2xl font-black text-slate-900">
                 {stats?.totalOrders ?? orders.length}
               </div>
               <div className="text-[11px] text-purple-700 font-bold">
-                {orders.filter((o) => o.deliveryStatus === 'DELIVERED').length} delivered · {orders.filter((o) => o.deliveryStatus === 'DISPATCHED').length} en route
+                {stats?.pendingOrders ?? 0} pending · {stats?.paidOrders ?? 0} paid · {stats?.inTransitOrders ?? 0} in transit · {stats?.completedOrders ?? 0} completed
               </div>
+            </div>
+
+            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
+              <span className="text-xs text-slate-500 font-semibold">Active Products &amp; Stock</span>
+              <div className="text-2xl font-black text-slate-900">
+                {stats?.totalProducts ?? products.length}
+              </div>
+              <div className="text-[11px] text-amber-700 font-bold">
+                {stats?.lowStockItems ?? products.filter((p) => p.status === 'Low Stock').length} low stock
+              </div>
+            </div>
+
+            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
+              <span className="text-xs text-slate-500 font-semibold">Published Bundles</span>
+              <div className="text-2xl font-black text-emerald-700">
+                {stats?.publishedBundles ?? packages.filter((p) => p.status === 'ACTIVE').length}
+              </div>
+              <div className="text-[11px] text-slate-500 font-medium">
+                of {stats?.totalBundles ?? packages.length} total bundles
+              </div>
+            </div>
+
+            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs space-y-1">
+              <span className="text-xs text-slate-500 font-semibold">ADP Coverage &amp; Queue</span>
+              <div className="text-2xl font-black text-brand-700">
+                {stats?.coveredZones ?? 0} / {stats?.activeZones ?? zones.length}
+              </div>
+              <div className="text-[11px] text-amber-700 font-bold">
+                {stats?.pendingAdpApprovals ?? 0} pending ADP approvals
+              </div>
+            </div>
+          </div>
+
+          {/* Live Operational Alerts Panel (Real Data Only) */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xs p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900">Operational Alerts</h3>
+              <span className="text-[11px] text-slate-400">Live database counts</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab('adp-applications')}
+                className="p-3 rounded-2xl border border-slate-200 hover:border-brand-300 text-left transition-colors"
+              >
+                <div className="text-slate-500 font-semibold">New ADP Applications</div>
+                <div className="text-lg font-black text-brand-700 mt-0.5">{stats?.alerts?.newAdpApplications ?? 0}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('deliveries')}
+                className="p-3 rounded-2xl border border-slate-200 hover:border-brand-300 text-left transition-colors"
+              >
+                <div className="text-slate-500 font-semibold">Orders Awaiting Processing</div>
+                <div className="text-lg font-black text-amber-700 mt-0.5">{stats?.alerts?.ordersAwaitingProcessing ?? 0}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('transactions')}
+                className="p-3 rounded-2xl border border-slate-200 hover:border-brand-300 text-left transition-colors"
+              >
+                <div className="text-slate-500 font-semibold">Payments Needing Check</div>
+                <div className="text-lg font-black text-rose-700 mt-0.5">{stats?.alerts?.paymentsNeedingReconciliation ?? 0}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('inventory')}
+                className="p-3 rounded-2xl border border-slate-200 hover:border-brand-300 text-left transition-colors"
+              >
+                <div className="text-slate-500 font-semibold">Low Stock Items</div>
+                <div className="text-lg font-black text-amber-700 mt-0.5">{stats?.alerts?.lowStockItems ?? 0}</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('adp-zones')}
+                className="p-3 rounded-2xl border border-slate-200 hover:border-brand-300 text-left transition-colors"
+              >
+                <div className="text-slate-500 font-semibold">Zones Without Active ADP</div>
+                <div className="text-lg font-black text-slate-800 mt-0.5">{stats?.alerts?.uncoveredZones ?? 0}</div>
+              </button>
             </div>
           </div>
 
@@ -1792,33 +1944,6 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Validation & Discrepancies Notice Banner (Part 3) */}
-          <div className="bg-amber-50 border border-amber-300 rounded-3xl p-6 shadow-sm space-y-3">
-            <div className="flex items-center space-x-2 text-amber-900 font-extrabold text-sm">
-              <span className="text-base">⚠️</span>
-              <span>Validation Alerts & Discrepancy Monitoring (Operational Safeguards)</span>
-            </div>
-            <p className="text-xs text-amber-800 leading-relaxed">
-              Per system validation rules, bundles with missing inventory links or price variances are safely retained as <strong>DRAFT</strong> to protect exact requested customer package totals (₦20,070 and ₦50,500) until officially resolved.
-            </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <div className="p-3 bg-white/80 rounded-2xl border border-amber-200">
-                <span className="font-bold text-amber-900 block mb-1">🔍 Price Discrepancy Flagged:</span>
-                <p className="text-slate-700 text-[11px] leading-relaxed">
-                  <strong>Milo Ordinary</strong> is registered at <strong>₦180</strong> in Food Inventory, while the <strong>Affy Family & Kids Package</strong> allocates <strong>₦300</strong> per unit (₦3,000 for 10 units). This discrepancy is flagged for administrative review and neither price has been silently modified.
-                </p>
-              </div>
-              <div className="p-3 bg-white/80 rounded-2xl border border-amber-200">
-                <span className="font-bold text-amber-900 block mb-1">📦 Missing Inventory Products:</span>
-                <ul className="text-slate-700 text-[11px] space-y-0.5 list-disc list-inside">
-                  <li><strong>Sardines</strong>: 2 units in Solo Living Package (allocated ₦2,000)</li>
-                  <li><strong>Golden Morn</strong>: 10 units in Family & Kids Package (allocated ₦2,500)</li>
-                  <li><strong>Dano Milk</strong>: 10 units in Family & Kids Package (allocated ₦1,300)</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-
           {/* Bundles Grid */}
           <div className="grid grid-cols-1 gap-6">
             {packages.map((pkg) => {
@@ -2104,15 +2229,43 @@ export const AdminDashboardPage: React.FC = () => {
       {/* =========================================================================
           TAB 3: MANUAL DELIVERY & DISPATCH CONTROL (Req 4)
       ========================================================================= */}
-      {activeTab === 'deliveries' && (
+      {(activeTab === 'deliveries' || activeTab === 'dispatch') && (
         <div className="space-y-6">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div>
-                <h2 className="text-lg font-black text-slate-900">Foodstuff Logistics & Manual Dispatch</h2>
+                <h2 className="text-lg font-black text-slate-900">
+                  {activeTab === 'dispatch' ? 'Logistics Dispatch Board' : 'Orders & Delivery Control'}
+                </h2>
                 <p className="text-xs text-slate-500">
-                  Update delivery stages, assign dispatch riders, and record tracking notes.
+                  Filter orders by payment/delivery status, inspect full order details, and assign dispatch riders.
                 </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                {[
+                  { id: 'ALL', label: 'All' },
+                  { id: 'PENDING_PAYMENT', label: 'Pending Payment' },
+                  { id: 'PAID', label: 'Paid' },
+                  { id: 'PROCESSING', label: 'Processing' },
+                  { id: 'DISPATCHED', label: 'Dispatched' },
+                  { id: 'IN_TRANSIT', label: 'In Transit' },
+                  { id: 'DELIVERED', label: 'Delivered' },
+                  { id: 'CANCELLED', label: 'Cancelled' },
+                  { id: 'REFUNDED', label: 'Refunded' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(f.id)}
+                    className={`px-2.5 py-1.5 rounded-lg border transition-colors ${
+                      orderStatusFilter === f.id
+                        ? 'bg-brand-700 text-white border-brand-700'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -2159,10 +2312,24 @@ export const AdminDashboardPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {orders.map((o) => (
+                  {orders
+                    .filter((o) => {
+                      if (orderStatusFilter === 'ALL') return true;
+                      if (orderStatusFilter === 'PENDING_PAYMENT') return o.paymentStatus === 'PENDING';
+                      if (orderStatusFilter === 'PAID') return o.paymentStatus === 'PAID';
+                      if (orderStatusFilter === 'REFUNDED') return String(o.paymentStatus) === 'REFUNDED' || String(o.deliveryStatus) === 'REFUNDED';
+                      return String(o.deliveryStatus) === orderStatusFilter;
+                    })
+                    .map((o) => (
                     <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-6 py-4 font-mono font-bold text-slate-900 text-xs">
-                        {o.reference}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrderDetail(o)}
+                          className="text-brand-700 hover:underline text-left"
+                        >
+                          {o.reference}
+                        </button>
                         <div className="text-[10px] text-slate-400 font-normal">{o.createdAt}</div>
                       </td>
 
@@ -2478,16 +2645,16 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Deactivated Legacy Fee Configuration (Notice & Historical View) */}
-              <div className="border border-amber-200 bg-amber-50/30 rounded-2xl p-5 space-y-3">
+              {/* Authoritative Two-Category Fee Notice */}
+              <div className="border border-emerald-200 bg-emerald-50/40 rounded-2xl p-5 space-y-2">
                 <div className="flex items-center space-x-2">
-                  <span className="text-amber-700 text-sm">ℹ️</span>
-                  <h4 className="text-xs font-black text-amber-900 uppercase tracking-wide">
-                    Legacy Pricing Rates Deactivated for New Orders
+                  <span className="text-emerald-700 text-sm">✓</span>
+                  <h4 className="text-xs font-black text-emerald-900 uppercase tracking-wide">
+                    Authoritative Two-Category Delivery Fee Model
                   </h4>
                 </div>
-                <p className="text-xs text-amber-800 leading-relaxed">
-                  Per the authoritative Affy Delivery Model, location-specific regional rates, bulk free-delivery thresholds, and express surcharges have been <strong>deactivated for all new customer checkouts</strong>. Only the flat Within-Zone (₦{deliveryConfig.withinZoneFeeNaira}) and Outside-Zone (₦{deliveryConfig.outsideZoneFeeNaira}) rates are applied at checkout. Historical configuration records are safely retained in Supabase for audit and reporting.
+                <p className="text-xs text-emerald-900 leading-relaxed">
+                  Only two flat delivery fees apply to all new customer checkouts: <strong>Within-Zone ADP Pickup (₦{deliveryConfig.withinZoneFeeNaira})</strong> and <strong>Outside-Zone Doorstep Delivery (₦{deliveryConfig.outsideZoneFeeNaira})</strong>. Server-side checkout recomputes the exact fee before payment.
                 </p>
               </div>
 
@@ -2526,29 +2693,79 @@ export const AdminDashboardPage: React.FC = () => {
       ========================================================================= */}
       {activeTab === 'transactions' && (
         <div className="space-y-6">
-          {/* Financial Summary */}
+          {/* Marketplace Payments Summary (excludes Wallet Archive) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
-              <span className="text-xs text-slate-500 font-semibold">Total Revenue Processed</span>
-              <div className="text-2xl font-black text-slate-900 mt-1">
-                {formatNaira(transactions.reduce((acc, t) => acc + t.amountCents, 0))}
-              </div>
-            </div>
-            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
-              <span className="text-xs text-blue-600 font-semibold">Online Gateway Volume</span>
-              <div className="text-2xl font-black text-blue-700 mt-1">
+              <span className="text-xs text-slate-500 font-semibold">Verified Marketplace Revenue</span>
+              <div className="text-2xl font-black text-emerald-700 mt-1">
                 {formatNaira(
-                  transactions
-                    .filter((t) => t.channel.includes('Gateway') || t.channel.includes('Card') || t.channel.includes('TransactPay'))
-                    .reduce((acc, t) => acc + t.amountCents, 0),
+                  marketplacePayments
+                    .filter((p) => String(p.paymentStatus).toUpperCase() === 'PAID' && !['CANCELLED', 'REFUNDED'].includes(String(p.deliveryStatus).toUpperCase()))
+                    .reduce((acc, p) => acc + Number(p.amountCents || 0), 0),
                 )}
               </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">Excludes cancelled, refunded &amp; wallet archive</div>
             </div>
             <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
-              <span className="text-xs text-emerald-600 font-semibold">Successful Transactions</span>
-              <div className="text-2xl font-black text-emerald-700 mt-1">
-                {transactions.filter((t) => t.status === 'SUCCESSFUL').length} of {transactions.length}
+              <span className="text-xs text-blue-600 font-semibold">Pending Payments</span>
+              <div className="text-2xl font-black text-blue-700 mt-1">
+                {marketplacePayments.filter((p) => String(p.paymentStatus).toUpperCase() === 'PENDING').length}
               </div>
+            </div>
+            <div className="p-5 bg-white rounded-2xl border border-slate-200 shadow-2xs">
+              <span className="text-xs text-emerald-600 font-semibold">Paid Orders</span>
+              <div className="text-2xl font-black text-emerald-700 mt-1">
+                {marketplacePayments.filter((p) => String(p.paymentStatus).toUpperCase() === 'PAID').length} of {marketplacePayments.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-black text-slate-900">Marketplace Payments (TransactPay)</h2>
+                <p className="text-xs text-slate-500">Current order payments. Historic wallet records are separated into Wallet Archive.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadFinanceSection('transactions')}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs font-bold text-slate-700"
+              >
+                {financeLoading ? 'Loading…' : 'Refresh'}
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-100">
+                  <tr>
+                    <th className="px-5 py-3">Order Ref</th>
+                    <th className="px-5 py-3">Customer</th>
+                    <th className="px-5 py-3">Channel</th>
+                    <th className="px-5 py-3">Amount</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {marketplacePayments.map((p) => (
+                    <tr key={p.id} className="hover:bg-slate-50">
+                      <td className="px-5 py-3 font-mono font-bold text-slate-900">{p.orderReference}</td>
+                      <td className="px-5 py-3">{p.customerName} <span className="block text-[10px] text-slate-400">{p.customerEmail}</span></td>
+                      <td className="px-5 py-3">{p.channel}</td>
+                      <td className="px-5 py-3 font-bold">{formatNaira(p.amountCents)}</td>
+                      <td className="px-5 py-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${p.paymentStatus === 'PAID' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                          {p.paymentStatus}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-slate-500">{p.createdAt ? new Date(p.createdAt).toLocaleString('en-GB') : '—'}</td>
+                    </tr>
+                  ))}
+                  {marketplacePayments.length === 0 && (
+                    <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-400">No marketplace payments found.</td></tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -3030,7 +3247,7 @@ export const AdminDashboardPage: React.FC = () => {
       {/* =========================================================================
           TAB: ADP PARTNER APPLICATIONS & MULTI-TRACK VERIFICATION (Milestone 4)
       ========================================================================= */}
-      {activeTab === 'adp-applications' && (
+      {(activeTab === 'adp-applications' || activeTab === 'adp-operators') && (
         <div className="space-y-6 animate-fadeIn">
           {/* Header & Metrics */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-6">
@@ -3309,7 +3526,7 @@ export const AdminDashboardPage: React.FC = () => {
       {/* =========================================================================
           TAB: ADP EARNINGS & PAYOUT MANAGEMENT (Milestone 7)
       ========================================================================= */}
-      {activeTab === 'adp-earnings' && (
+      {(activeTab === 'adp-earnings' || activeTab === 'finance-adp-payments') && (
         <div className="space-y-6 animate-fadeIn">
           {/* Header & Metrics */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-6">
@@ -3380,9 +3597,20 @@ export const AdminDashboardPage: React.FC = () => {
 
           {/* Rate Configuration Panel */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
-            <h3 className="text-base font-black text-slate-900">Configure Compensation Rate per Collection</h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-slate-900">Configure Compensation Rate per Collection</h3>
+              {adpRates.some((r) => r.isActive && Number(r.ratePerCollectionCents) > 0) ? (
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  ✓ SAVED &amp; ACTIVE
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-100 text-amber-900 border border-amber-200">
+                  ⚠ NOT CONFIGURED — NO EARNINGS CREATED
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
-              Set the amount earned by student operators for each verified food order collection at their hostel.
+              Set and activate the amount earned by student operators for each verified, paid ADP pickup collection. No earnings are created until a rate is saved and activated.
             </p>
 
             <form onSubmit={handleSaveAdpRate} className="flex flex-col sm:flex-row gap-3 items-end pt-2">
@@ -3395,7 +3623,7 @@ export const AdminDashboardPage: React.FC = () => {
                   onChange={(e) => setNewRateZoneId(e.target.value)}
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
-                  <option value="GLOBAL">Default Fallback (All 13 UNILESA Zones)</option>
+                  <option value="GLOBAL">Global Rate (All 13 UNILESA Zones)</option>
                   {zones.map((z) => (
                     <option key={z.id} value={z.id}>
                       {z.name} (Zone Specific)
@@ -3413,8 +3641,8 @@ export const AdminDashboardPage: React.FC = () => {
                   min="50"
                   step="50"
                   value={newRateNaira}
-                  onChange={(e) => setNewRateNaira(Number(e.target.value))}
-                  placeholder="e.g. 300"
+                  onChange={(e) => setNewRateNaira(e.target.value)}
+                  placeholder="Enter rate in ₦"
                   required
                   className="w-full h-10 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 font-mono font-bold focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
@@ -3718,6 +3946,256 @@ export const AdminDashboardPage: React.FC = () => {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          FINANCE: REFUNDS
+      ========================================================================= */}
+      {activeTab === 'finance-refunds' && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-black text-slate-900">Refunds &amp; Cancelled Orders</h2>
+              <p className="text-xs text-slate-500">Orders marked refunded or cancelled (excluded from revenue).</p>
+            </div>
+            <button type="button" onClick={() => loadFinanceSection('finance-refunds')} className="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-bold">
+              {financeLoading ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-100">
+                <tr>
+                  <th className="px-5 py-3">Order Reference</th>
+                  <th className="px-5 py-3">Amount</th>
+                  <th className="px-5 py-3">Payment Status</th>
+                  <th className="px-5 py-3">Delivery Status</th>
+                  <th className="px-5 py-3">Updated</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {refundsList.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-5 py-3 font-mono font-bold">{r.orderReference}</td>
+                    <td className="px-5 py-3 font-bold">{formatNaira(Number(r.totalCents || 0))}</td>
+                    <td className="px-5 py-3">{r.paymentStatus}</td>
+                    <td className="px-5 py-3">{r.deliveryStatus}</td>
+                    <td className="px-5 py-3 text-slate-500">{r.updatedAt ? new Date(r.updatedAt).toLocaleString('en-GB') : '—'}</td>
+                  </tr>
+                ))}
+                {refundsList.length === 0 && (
+                  <tr><td colSpan={5} className="px-5 py-8 text-center text-slate-400">No refunded or cancelled orders found.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          FINANCE: WALLET ARCHIVE (STRICTLY READ-ONLY)
+      ========================================================================= */}
+      {activeTab === 'wallet-archive' && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-200 uppercase mb-1">
+                Read-Only Financial History · Zero Effect on Revenue
+              </span>
+              <h2 className="text-lg font-black text-slate-900">Wallet Archive</h2>
+              <p className="text-xs text-slate-500">Retired wallet ledger records preserved strictly for historical reference. No active controls.</p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-100">
+                <tr>
+                  <th className="px-5 py-3">Reference</th>
+                  <th className="px-5 py-3">Customer</th>
+                  <th className="px-5 py-3">Type</th>
+                  <th className="px-5 py-3">Amount</th>
+                  <th className="px-5 py-3">Status</th>
+                  <th className="px-5 py-3">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {walletArchive.map((w) => (
+                  <tr key={w.id}>
+                    <td className="px-5 py-3 font-mono font-bold text-slate-700">{w.reference}</td>
+                    <td className="px-5 py-3">{w.customerName} <span className="block text-[10px] text-slate-400">{w.customerEmail}</span></td>
+                    <td className="px-5 py-3">{w.type} ({w.direction})</td>
+                    <td className="px-5 py-3 font-bold">{formatNaira(w.amountCents)}</td>
+                    <td className="px-5 py-3">{w.status}</td>
+                    <td className="px-5 py-3 text-slate-500">{w.createdAt ? new Date(w.createdAt).toLocaleString('en-GB') : '—'}</td>
+                  </tr>
+                ))}
+                {walletArchive.length === 0 && (
+                  <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-400">No wallet archive records found.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          SETTINGS: STAFF & ROLES (ADMIN-ONLY)
+      ========================================================================= */}
+      {activeTab === 'staff-roles' && isAdminOrSuperAdmin && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-black text-slate-900">Staff &amp; Role Assignments</h2>
+              <p className="text-xs text-slate-500">Manage Admin, FinanceStaff, and LogisticsStaff roles. Self-modification is blocked; all changes are audit-logged.</p>
+            </div>
+            <button type="button" onClick={loadStaffData} className="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-bold">
+              {staffLoading ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-100">
+                <tr>
+                  <th className="px-5 py-3">Staff Member</th>
+                  <th className="px-5 py-3">Email</th>
+                  <th className="px-5 py-3">Current Role</th>
+                  <th className="px-5 py-3 text-right">Change Role</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {staffList.map((s) => (
+                  <tr key={s.id}>
+                    <td className="px-5 py-3 font-bold text-slate-900">{`${s.firstName || ''} ${s.lastName || ''}`.trim() || s.email}</td>
+                    <td className="px-5 py-3 text-slate-600">{s.email}</td>
+                    <td className="px-5 py-3"><span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold text-[10px]">{s.roleName}</span></td>
+                    <td className="px-5 py-3 text-right">
+                      <select
+                        disabled={s.id === user?.id}
+                        value={s.roleId || ''}
+                        onChange={async (e) => {
+                          const newRoleId = e.target.value;
+                          if (!newRoleId) return;
+                          try {
+                            const res = await adminApi.updateStaffRole(s.id, newRoleId);
+                            showToast(res.message || 'Staff role updated');
+                            loadStaffData();
+                          } catch (err: any) {
+                            alert(err.response?.data?.message || err.message || 'Role update failed');
+                          }
+                        }}
+                        className="px-2.5 py-1.5 border border-slate-300 rounded-xl text-xs bg-white disabled:opacity-50"
+                      >
+                        {rolesList.map((r) => (
+                          <option key={r.id} value={r.id}>{r.name}</option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+                {staffList.length === 0 && (
+                  <tr><td colSpan={4} className="px-5 py-8 text-center text-slate-400">No staff accounts found.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          SETTINGS: AUDIT LOG (ADMIN-ONLY, READ-ONLY)
+      ========================================================================= */}
+      {activeTab === 'audit-log' && isAdminOrSuperAdmin && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-black text-slate-900">Immutable Audit Log</h2>
+              <p className="text-xs text-slate-500">Records who, when, what, old value, and new value across prices, fees, ADP decisions, payouts, and role changes.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={auditActionFilter}
+                onChange={(e) => setAuditActionFilter(e.target.value)}
+                className="px-3 py-1.5 border border-slate-300 rounded-xl text-xs bg-white"
+              >
+                <option value="">All Actions</option>
+                <option value="PRODUCT_PRICE_CHANGED">Product Price Changes</option>
+                <option value="DELIVERY_FEE_CHANGED">Delivery Fee Changes</option>
+                <option value="ADP_APPROVED">ADP Approvals</option>
+                <option value="ADP_REJECTED">ADP Rejections</option>
+                <option value="ADP_BLOCKED">ADP Blocks</option>
+                <option value="ADP_BANK_VERIFIED">Bank Detail Verifications</option>
+                <option value="ADP_PAYOUT_EXECUTED">Payout Executions</option>
+                <option value="STAFF_ROLE_CHANGED">Staff Role Changes</option>
+              </select>
+              <button type="button" onClick={() => loadAuditLogs(auditActionFilter)} className="px-3 py-1.5 bg-slate-100 rounded-xl text-xs font-bold">
+                {auditLogsLoading ? 'Loading…' : 'Refresh'}
+              </button>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase font-bold border-b border-slate-100">
+                <tr>
+                  <th className="px-4 py-3">When</th>
+                  <th className="px-4 py-3">Who</th>
+                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Old Value</th>
+                  <th className="px-4 py-3">New Value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {auditLogs.map((log) => (
+                  <tr key={log.id} className="align-top">
+                    <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{log.createdAt ? new Date(log.createdAt).toLocaleString('en-GB') : '—'}</td>
+                    <td className="px-4 py-3 font-semibold">{log.actorEmail || log.actorId || 'System'} <span className="block text-[10px] text-slate-400">{log.actorRole || ''}</span></td>
+                    <td className="px-4 py-3 font-mono font-bold text-brand-700">{log.action}</td>
+                    <td className="px-4 py-3 font-mono text-[11px]">{log.entityType}{log.entityId ? `:${String(log.entityId).slice(0, 8)}` : ''}</td>
+                    <td className="px-4 py-3 font-mono text-[10px] text-slate-500 max-w-[200px] break-all">{log.oldValue ? JSON.stringify(log.oldValue) : '—'}</td>
+                    <td className="px-4 py-3 font-mono text-[10px] text-slate-800 max-w-[200px] break-all">{log.newValue ? JSON.stringify(log.newValue) : '—'}</td>
+                  </tr>
+                ))}
+                {auditLogs.length === 0 && (
+                  <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-400">No audit log entries recorded yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+        </div>
+      </div>
+
+      {/* =========================================================================
+          MODAL: ORDER DETAIL VIEW
+      ========================================================================= */}
+      {selectedOrderDetail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 space-y-4 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="font-mono font-black text-brand-700 text-sm">{selectedOrderDetail.reference}</span>
+                <p className="text-[11px] text-slate-500">{selectedOrderDetail.createdAt}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedOrderDetail(null)} className="px-2.5 py-1 rounded-lg bg-slate-100 font-bold">✕</button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><span className="text-slate-400 block">Customer</span><strong>{selectedOrderDetail.customerName}</strong> ({selectedOrderDetail.customerPhone})</div>
+              <div><span className="text-slate-400 block">Payment</span><strong>{selectedOrderDetail.paymentChannel} · {selectedOrderDetail.paymentStatus}</strong></div>
+              <div><span className="text-slate-400 block">Delivery Stage</span><strong>{selectedOrderDetail.deliveryStatus}</strong></div>
+              <div><span className="text-slate-400 block">Total</span><strong>{formatNaira(selectedOrderDetail.totalAmountCents)}</strong></div>
+              <div className="col-span-2"><span className="text-slate-400 block">Address / ADP</span><strong>{selectedOrderDetail.deliveryAddress}</strong></div>
+              {selectedOrderDetail.assignedRider && (
+                <div className="col-span-2"><span className="text-slate-400 block">Assigned Dispatch</span><strong>{selectedOrderDetail.assignedRider} ({selectedOrderDetail.riderPhone || 'No phone'})</strong></div>
+              )}
+            </div>
+            <div className="border-t border-slate-100 pt-3">
+              <span className="font-bold text-slate-700 block mb-1">Items</span>
+              <p className="text-slate-600">{selectedOrderDetail.itemsSummary}</p>
             </div>
           </div>
         </div>

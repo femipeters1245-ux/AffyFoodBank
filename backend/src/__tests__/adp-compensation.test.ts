@@ -92,6 +92,7 @@ describe('ADP Compensation, Earnings & Payout Suite (Milestone 7)', () => {
       (prisma.order.findUnique as jest.Mock).mockResolvedValue({
         id: 'ord-123',
         adpOperatorId: 'op-456',
+        status: 'PAID',
         adpOperator: {
           id: 'op-456',
           coverageZoneId: 'zone-nnpc',
@@ -129,6 +130,7 @@ describe('ADP Compensation, Earnings & Payout Suite (Milestone 7)', () => {
       (prisma.order.findUnique as jest.Mock).mockResolvedValue({
         id: 'ord-123',
         adpOperatorId: 'op-456',
+        status: 'PAID',
       });
 
       (prisma.adpEarning.findUnique as jest.Mock).mockResolvedValue({

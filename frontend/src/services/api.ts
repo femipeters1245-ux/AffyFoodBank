@@ -530,6 +530,30 @@ export const adminApi = {
     const res = await apiClient.post(`/admin/adp/payout-batches/${batchId}/verify`);
     return res.data;
   },
+  getFinancePayments: async () => {
+    const res = await apiClient.get('/admin/finance/payments');
+    return res.data?.data ?? [];
+  },
+  getFinanceRefunds: async () => {
+    const res = await apiClient.get('/admin/finance/refunds');
+    return res.data?.data ?? [];
+  },
+  getFinanceWalletArchive: async () => {
+    const res = await apiClient.get('/admin/finance/wallet-archive');
+    return res.data?.data ?? [];
+  },
+  listStaff: async () => {
+    const res = await apiClient.get('/admin/staff');
+    return res.data ?? { staff: [], roles: [] };
+  },
+  updateStaffRole: async (userId: string, roleId: string) => {
+    const res = await apiClient.patch(`/admin/staff/${userId}/role`, { roleId });
+    return res.data;
+  },
+  listAuditLogs: async (action?: string) => {
+    const res = await apiClient.get('/admin/audit-logs', { params: action ? { action } : undefined });
+    return res.data?.data ?? [];
+  },
 };
 
 export const zonesApi = {

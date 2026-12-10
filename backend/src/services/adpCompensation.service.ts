@@ -177,6 +177,15 @@ export class AdpCompensationService {
       return null; // Not an ADP assigned order
     }
 
+    // Only eligible paid, ADP pickup orders may generate an earning
+    const effectivePaymentStatus = String(order.paymentStatus ?? order.status ?? '').toUpperCase();
+    if (effectivePaymentStatus !== 'PAID') {
+      return null;
+    }
+    if (String(order.deliveryCategory || '').toUpperCase() === 'OUTSIDE_ZONES_DOORSTEP') {
+      return null;
+    }
+
     // Check if earning already generated for this order (idempotent)
     let existingEarning: any = null;
     try {
@@ -200,6 +209,12 @@ export class AdpCompensationService {
 
     const operator = order.adpOperator;
     const rateCents = await this.getActiveRateForZone(operator?.coverageZoneId);
+
+    // Do not create an earning until an admin has saved and activated a rate (> 0)
+    if (!rateCents || rateCents <= 0) {
+      logger.info(`[AdpCompensationService] No active compensation rate configured; skipping earning for order ${orderId}`);
+      return null;
+    }
 
     const earningRecord = {
       orderId,

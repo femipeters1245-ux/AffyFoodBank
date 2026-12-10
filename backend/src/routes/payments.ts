@@ -1302,11 +1302,29 @@ router.post('/transactpay/payout/reconcile-stale', async (req: Request, res: Res
   }
 });
 
+const transactPayConfigRateWindow = new Map<string, { count: number; resetAt: number }>();
+
 /**
  * GET /api/v1/payments/transactpay/config
- * Exposes TransactPay public keys and merchant configuration for Standard Kit client integration.
+ * Exposes TransactPay RSA public key and public key for Standard Kit client encryption.
+ * Rate-limited per IP (60 requests/minute).
  */
-router.get('/transactpay/config', (_req: Request, res: Response) => {
+router.get('/transactpay/config', (req: Request, res: Response) => {
+  const clientIp = (req.ip || req.headers['x-forwarded-for'] || 'unknown').toString().split(',')[0].trim();
+  const now = Date.now();
+  const entry = transactPayConfigRateWindow.get(clientIp);
+  if (!entry || entry.resetAt <= now) {
+    transactPayConfigRateWindow.set(clientIp, { count: 1, resetAt: now + 60_000 });
+  } else {
+    entry.count += 1;
+    if (entry.count > 60) {
+      return res.status(429).json({
+        status: 'error',
+        message: 'Too many requests. Please try again shortly.',
+      });
+    }
+  }
+
   const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY;
   const encryptionKey = process.env.TRANSACTPAY_ENCRYPTION_KEY;
   if (!publicKey || !encryptionKey) {
