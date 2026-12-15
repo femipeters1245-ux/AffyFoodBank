@@ -327,6 +327,11 @@ export async function updateDeliveryFeeConfig(
         const { error: updErr } = await supabaseAdmin
           .from('DeliveryFeeConfig')
           .update({
+            withinZoneFeeCents: merged.withinZoneFeeCents,
+            outsideZoneFeeCents: merged.outsideZoneFeeCents,
+            pricingVersion: merged.pricingVersion,
+            pricingHistory: merged.pricingHistory,
+            legacyRatesDeactivated: true,
             standardFeeCents: merged.standardFeeCents,
             freeDeliveryThresholdCents: merged.freeDeliveryThresholdCents,
             expressFeeCents: merged.expressFeeCents,
@@ -343,6 +348,11 @@ export async function updateDeliveryFeeConfig(
           .from('DeliveryFeeConfig')
           .insert({
             id: uuidv4(),
+            withinZoneFeeCents: merged.withinZoneFeeCents,
+            outsideZoneFeeCents: merged.outsideZoneFeeCents,
+            pricingVersion: merged.pricingVersion,
+            pricingHistory: merged.pricingHistory,
+            legacyRatesDeactivated: true,
             standardFeeCents: merged.standardFeeCents,
             freeDeliveryThresholdCents: merged.freeDeliveryThresholdCents,
             expressFeeCents: merged.expressFeeCents,

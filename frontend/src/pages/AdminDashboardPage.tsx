@@ -97,10 +97,6 @@ export interface DeliveryFeeSettings {
     updatedAt: string;
     note?: string;
   }>;
-  standardFeeNaira: number;
-  freeDeliveryThresholdNaira: number;
-  expressFeeNaira: number;
-  stateFeesNaira: Record<string, number>;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -117,274 +113,6 @@ export interface TransactionRecord {
   status: 'SUCCESSFUL' | 'PENDING' | 'FAILED';
   date: string;
 }
-
-// Initial rich inventory with live photography
-const INITIAL_PRODUCTS: AdminProduct[] = [
-  {
-    id: 'prod-001',
-    name: 'Premium Royal Stallion Rice (50kg Bag)',
-    description: 'Long grain, stone-free parboiled Nigerian processed rice.',
-    category: 'Grains & Flours',
-    stock: 140,
-    unit: '50kg Bag',
-    priceCents: 7500000,
-    imageUrl: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-002',
-    name: 'Sweet Honey Oloyin Beans (50kg Bag)',
-    description: 'Naturally sweet, fast-cooking unadulterated Nigerian brown beans.',
-    category: 'Grains & Flours',
-    stock: 85,
-    unit: '50kg Bag',
-    priceCents: 9800000,
-    imageUrl: 'https://images.unsplash.com/photo-1551462147-37885acc36f1?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-003',
-    name: 'Original Ijebu White Garri (Paint Rubber / 4kg)',
-    description: 'Crisp, very dry, sand-free with authentic tangy Ijebu punch.',
-    category: 'Grains & Flours',
-    stock: 320,
-    unit: 'Paint Rubber',
-    priceCents: 450000,
-    imageUrl: 'https://images.unsplash.com/photo-1594998893017-36147cbcae05?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-004',
-    name: 'Pure Unadulterated Palm Oil (25L Yellow Keg)',
-    description: 'Fresh thick red oil directly from Edo State farm mills.',
-    category: 'Oils & Fats',
-    stock: 14,
-    unit: '25L Keg',
-    priceCents: 3800000,
-    imageUrl: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=800&q=80',
-    status: 'Low Stock',
-  },
-  {
-    id: 'prod-005',
-    name: 'Benue Giant White Yam (Set of 5 Huge Tubers)',
-    description: 'High-starch, heavy mature Benue tubers.',
-    category: 'Tubers & Roots',
-    stock: 65,
-    unit: 'Bundle (5 Tubers)',
-    priceCents: 1650000,
-    imageUrl: 'https://images.unsplash.com/photo-1590779033100-9f60a05a013d?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-006',
-    name: 'Hand-Peeled Egusi / Melon Seeds (Paint Rubber)',
-    description: 'Machine-sorted, fat, high-oil yield peeled melon seeds.',
-    category: 'Soup Ingredients',
-    stock: 60,
-    unit: 'Paint Rubber',
-    priceCents: 950000,
-    imageUrl: 'https://images.unsplash.com/photo-1508746829417-e6f548d8d6ed?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-  {
-    id: 'prod-007',
-    name: 'Refined Vegetable Cooking Oil (25L Keg)',
-    description: 'Pure, triple-filtered cholesterol-free vegetable oil.',
-    category: 'Oils & Fats',
-    stock: 8,
-    unit: '25L Keg',
-    priceCents: 5200000,
-    imageUrl: 'https://images.unsplash.com/photo-1471193945509-9ad0617afabf?auto=format&fit=crop&w=800&q=80',
-    status: 'Low Stock',
-  },
-  {
-    id: 'prod-008',
-    name: 'Smoked Catfish & Dried Crayfish Bundle',
-    description: 'Kiln-dried Oron crayfish combined with 5 large smoked catfish.',
-    category: 'Soup Ingredients',
-    stock: 35,
-    unit: 'Bundle Pack',
-    priceCents: 1200000,
-    imageUrl: 'https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?auto=format&fit=crop&w=800&q=80',
-    status: 'In Stock',
-  },
-];
-
-const INITIAL_CUSTOMERS: CustomerKYC[] = [
-  {
-    id: 'cust-101',
-    name: 'Adebayo Ogunlesi',
-    email: 'customer@affyfoodbank.ng',
-    phone: '0803 234 5678',
-    address: 'Block 4, Flat 12, 1004 Estate, Victoria Island',
-    state: 'Lagos',
-    bvnOrNinMasked: 'NIN: 6819 •••• 4120',
-    kycStatus: 'VERIFIED',
-    kycTier: 'Tier 2 (Full Verified)',
-    walletBalanceCents: 0,
-    ordersCount: 4,
-    registeredDate: '2026-09-15',
-  },
-  {
-    id: 'cust-102',
-    name: 'Chioma Okeke',
-    email: 'chioma.caterers@gmail.com',
-    phone: '0812 456 7890',
-    address: 'Plot 18, Commercial Ave, Sabo, Yaba',
-    state: 'Lagos',
-    bvnOrNinMasked: 'BVN: 2214 •••• 8901',
-    kycStatus: 'VERIFIED',
-    kycTier: 'Tier 2 (Commercial)',
-    walletBalanceCents: 0,
-    ordersCount: 9,
-    registeredDate: '2026-09-22',
-  },
-  {
-    id: 'cust-103',
-    name: 'Ibrahim Danjuma',
-    email: 'ibrahim.d@yahoo.com',
-    phone: '0705 678 1234',
-    address: 'Suite 2B, Gwarinpa Plaza, 3rd Avenue',
-    state: 'Abuja',
-    bvnOrNinMasked: 'NIN: 4402 •••• 7189',
-    kycStatus: 'PENDING',
-    kycTier: 'Tier 1 (Basic)',
-    walletBalanceCents: 0,
-    ordersCount: 1,
-    registeredDate: '2026-10-02',
-  },
-  {
-    id: 'cust-104',
-    name: 'Blessing Adeyemi',
-    email: 'blessing.adeyemi@outlook.com',
-    phone: '0809 111 2233',
-    address: '14 Bodija Market Road',
-    state: 'Oyo (Ibadan)',
-    bvnOrNinMasked: 'BVN: 2228 •••• 1045',
-    kycStatus: 'VERIFIED',
-    kycTier: 'Tier 2 (Full Verified)',
-    walletBalanceCents: 0,
-    ordersCount: 3,
-    registeredDate: '2026-10-06',
-  },
-];
-
-const INITIAL_ORDERS: AdminOrder[] = [
-  {
-    id: 'ord-501',
-    reference: 'TP_1791681333019_cb355f54',
-    customerName: 'Adebayo Ogunlesi',
-    customerPhone: '0803 234 5678',
-    deliveryAddress: 'Block 4, Flat 12, 1004 Estate, Victoria Island',
-    state: 'Lagos',
-    itemsSummary: '1x Royal Stallion Rice (50kg), 2x Palm Oil (25L)',
-    totalAmountCents: 15100000,
-    paymentChannel: 'TransactPay',
-    paymentStatus: 'PAID',
-    deliveryStatus: 'PROCESSING',
-    assignedRider: 'Musa Ibrahim (Dispatch Bike 04)',
-    riderPhone: '0802 888 1234',
-    notes: 'Fragile seal checked. Call gate security upon arrival.',
-    createdAt: '2026-10-11 01:45',
-  },
-  {
-    id: 'ord-502',
-    reference: 'TP_REF_1791679901_842',
-    customerName: 'Chioma Okeke',
-    customerPhone: '0812 456 7890',
-    deliveryAddress: 'Plot 18, Commercial Ave, Sabo, Yaba',
-    state: 'Lagos',
-    itemsSummary: '3x Honey Oloyin Beans (50kg), 5x Ijebu Garri (4kg)',
-    totalAmountCents: 31650000,
-    paymentChannel: 'TransactPay',
-    paymentStatus: 'PAID',
-    deliveryStatus: 'DISPATCHED',
-    assignedRider: 'Emeka Nwosu (Affy Van 02)',
-    riderPhone: '0813 777 9900',
-    notes: 'Out for morning delivery. Priority bulk catering delivery.',
-    createdAt: '2026-10-10 18:20',
-  },
-  {
-    id: 'ord-503',
-    reference: 'WLT_ORD_1791675200',
-    customerName: 'Blessing Adeyemi',
-    customerPhone: '0809 111 2233',
-    deliveryAddress: '14 Bodija Market Road',
-    state: 'Oyo (Ibadan)',
-    itemsSummary: '2x Benue Giant Yam (Bundle 5), 1x Egusi Melon (Rubber)',
-    totalAmountCents: 4250000,
-    paymentChannel: 'Wallet',
-    paymentStatus: 'PAID',
-    deliveryStatus: 'DELIVERED',
-    assignedRider: 'Suleiman Alabi (Ibadan Hub)',
-    riderPhone: '0805 222 3344',
-    notes: 'Recipient signed and received at warehouse depot.',
-    createdAt: '2026-10-09 14:10',
-  },
-];
-
-const INITIAL_TRANSACTIONS: TransactionRecord[] = [
-  {
-    id: 'tx-901',
-    reference: 'TP_1791681333019_cb355f54',
-    customerName: 'Adebayo Ogunlesi',
-    customerEmail: 'customer@affyfoodbank.ng',
-    channel: 'TransactPay Gateway (Card/USSD)',
-    type: 'FOODSTUFF_PURCHASE',
-    amountCents: 15100000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-11 01:45',
-  },
-  {
-    id: 'tx-902',
-    reference: 'TP_REF_1791679901_842',
-    customerName: 'Chioma Okeke',
-    customerEmail: 'chioma.caterers@gmail.com',
-    channel: 'TransactPay Virtual Account (Wema Bank)',
-    type: 'FOODSTUFF_PURCHASE',
-    amountCents: 31650000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-10 18:20',
-  },
-  {
-    id: 'tx-903',
-    reference: 'WLT_ORD_1791675200',
-    customerName: 'Blessing Adeyemi',
-    customerEmail: 'blessing.adeyemi@outlook.com',
-    channel: 'Affy Digital Wallet Ledger',
-    type: 'FOODSTUFF_PURCHASE',
-    amountCents: 4250000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-09 14:10',
-  },
-  {
-    id: 'tx-904',
-    reference: 'SAV_DEP_1791671100',
-    customerName: 'Ibrahim Danjuma',
-    customerEmail: 'ibrahim.d@yahoo.com',
-    channel: 'TransactPay Auto-Debit',
-    type: 'SAVINGS_CONTRIBUTION',
-    amountCents: 2000000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-08 09:30',
-  },
-  {
-    id: 'tx-905',
-    reference: 'WLT_TOP_1791669000',
-    customerName: 'Adebayo Ogunlesi',
-    customerEmail: 'customer@affyfoodbank.ng',
-    channel: 'TransactPay Card Payment (Mastercard)',
-    type: 'WALLET_TOPUP',
-    amountCents: 5000000,
-    direction: 'IN',
-    status: 'SUCCESSFUL',
-    date: '2026-10-07 16:45',
-  },
-];
 
 export const AdminDashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -428,9 +156,9 @@ export const AdminDashboardPage: React.FC = () => {
   }>>([]);
   const [itemSearch, setItemSearch] = useState('');
 
-  const [customers, setCustomers] = useState<CustomerKYC[]>(INITIAL_CUSTOMERS);
-  const [orders, setOrders] = useState<AdminOrder[]>(INITIAL_ORDERS);
-  const [transactions, setTransactions] = useState<TransactionRecord[]>(INITIAL_TRANSACTIONS);
+  const [customers, setCustomers] = useState<CustomerKYC[]>([]);
+  const [orders, setOrders] = useState<AdminOrder[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [stats, setStats] = useState<{
     totalProducts: number;
     totalCustomers: number;
@@ -586,14 +314,16 @@ export const AdminDashboardPage: React.FC = () => {
     setSelectedApp(app);
     setSelectedDocUrl(null);
     setVerificationNotes('');
-    try {
-      setLoadingDocUrl(true);
-      const url = await adminApi.getAdpDocumentUrl(app.id);
-      setSelectedDocUrl(url);
-    } catch (e) {
-      console.warn('Could not load doc URL:', e);
-    } finally {
-      setLoadingDocUrl(false);
+    if (app.studentIdDocPath) {
+      try {
+        setLoadingDocUrl(true);
+        const url = await adminApi.getAdpDocumentUrl(app.id);
+        setSelectedDocUrl(url);
+      } catch (e) {
+        console.warn('Could not load doc URL:', e);
+      } finally {
+        setLoadingDocUrl(false);
+      }
     }
   };
 
@@ -622,7 +352,7 @@ export const AdminDashboardPage: React.FC = () => {
       const res = await adminApi.revealAdpBankDetails(appId);
       if (res?.accountNumber) {
         setRevealedBankDetails((prev) => ({ ...prev, [appId]: res.accountNumber }));
-        showToast('🔓 Full NUBAN account revealed (Access logged to Security Audit Trail)', 'info');
+        showToast('🔓 Full NUBAN account revealed (Access logged to Security Audit Trail)');
       }
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Failed to reveal bank details');
@@ -636,7 +366,7 @@ export const AdminDashboardPage: React.FC = () => {
       setIsReverifyingBank(true);
       const updated = await adminApi.reverifyAdpBank(appId);
       setSelectedApp(updated);
-      showToast('✓ Bank details re-queried via TransactPay', 'success');
+      showToast('✓ Bank details re-queried via TransactPay');
       await loadAdpApplications();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Bank re-verification failed');
@@ -645,25 +375,93 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleApproveOperator = async () => {
-    if (!selectedApp) return;
-    if (
-      selectedApp.studentVerificationStatus !== 'APPROVED' ||
-      selectedApp.hostelVerificationStatus !== 'APPROVED' ||
-      selectedApp.paymentVerificationStatus !== 'APPROVED'
-    ) {
-      alert('All three tracks (Student, Hostel, Payment) must be approved before activating the delivery port.');
-      return;
-    }
-    if (!confirm(`Activate ${selectedApp.fullName} as an official ADP operator for ${selectedApp.coverageZone?.name || 'their zone'}?`)) return;
+  // Milestone 4: Simple Admin Approval actions
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [rejectAppTarget, setRejectAppTarget] = useState<any | null>(null);
+  const [rejectReasonChoice, setRejectReasonChoice] = useState('Matriculation could not be verified');
+  const [rejectReasonCustom, setRejectReasonCustom] = useState('');
+
+  const handleApproveOperator = async (app?: any) => {
+    const target = app || selectedApp;
+    if (!target) return;
+    if (!confirm(`Approve ${target.fullName} as an official ADP operator for ${target.coverageZone?.name || 'their zone'}?`)) return;
     try {
       setIsVerifying(true);
-      const updated = await adminApi.approveAdpOperator(selectedApp.id, verificationNotes.trim() || undefined);
-      setSelectedApp(updated);
-      showToast(`✓ ${selectedApp.fullName} is now an ACTIVE ADP Operator!`);
+      const updated = await adminApi.approveAdpOperator(target.id, verificationNotes.trim() || undefined);
+      if (selectedApp && selectedApp.id === target.id) setSelectedApp(updated);
+      showToast(`✓ ${target.fullName} is now an APPROVED ADP Operator!`);
       await loadAdpApplications();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Approval failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleOpenRejectModal = (app: any) => {
+    setRejectAppTarget(app);
+    setRejectReasonChoice('Matriculation could not be verified');
+    setRejectReasonCustom('');
+    setShowRejectModal(true);
+  };
+
+  const handleConfirmReject = async () => {
+    if (!rejectAppTarget) return;
+    const finalReason = rejectReasonChoice === 'Other' ? rejectReasonCustom.trim() : rejectReasonChoice;
+    if (!finalReason) {
+      alert('Please enter or select a rejection reason.');
+      return;
+    }
+    try {
+      setIsVerifying(true);
+      const updated = await adminApi.rejectAdpOperator(rejectAppTarget.id, finalReason);
+      if (selectedApp && selectedApp.id === rejectAppTarget.id) setSelectedApp(updated);
+      setShowRejectModal(false);
+      setRejectAppTarget(null);
+      showToast(`✕ Application for ${rejectAppTarget.fullName} rejected`);
+      await loadAdpApplications();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Rejection failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleOpenBlockModal = (app: any) => {
+    setSelectedApp(app);
+    setSuspensionReasonInput('');
+    setShowBlockModal(true);
+  };
+
+  const handleReactivateOperator = async (app?: any) => {
+    const target = app || selectedApp;
+    if (!target) return;
+    if (!confirm(`Reactivate ${target.fullName} as an active ADP operator?`)) return;
+    try {
+      setIsVerifying(true);
+      const updated = await adminApi.reactivateAdpOperator(target.id);
+      if (selectedApp && selectedApp.id === target.id) setSelectedApp(updated);
+      showToast(`✓ Operator ${target.fullName} reactivated successfully!`);
+      await loadAdpApplications();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Reactivation failed');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleReopenOperator = async (app?: any) => {
+    const target = app || selectedApp;
+    if (!target) return;
+    if (!confirm(`Reopen ${target.fullName}'s rejected application so they can submit one correction?`)) return;
+    try {
+      setIsVerifying(true);
+      const updated = await adminApi.reopenAdpOperator(target.id, verificationNotes.trim() || undefined);
+      if (selectedApp && selectedApp.id === target.id) setSelectedApp(updated);
+      showToast(`🔓 Application for ${target.fullName} reopened for one correction`);
+      await loadAdpApplications();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Reopen failed');
     } finally {
       setIsVerifying(false);
     }
@@ -717,10 +515,12 @@ export const AdminDashboardPage: React.FC = () => {
   const [savingRate, setSavingRate] = useState(false);
 
   const [adpEarnings, setAdpEarnings] = useState<any[]>([]);
+  const [adpPayoutBatches, setAdpPayoutBatches] = useState<any[]>([]);
   const [adpEarningsLoading, setAdpEarningsLoading] = useState(false);
   const [adpEarningFilterStatus, setAdpEarningFilterStatus] = useState<string>('ALL');
   const [selectedEarningIds, setSelectedEarningIds] = useState<string[]>([]);
   const [isProcessingPayout, setIsProcessingPayout] = useState(false);
+  const [verifyingBatchId, setVerifyingBatchId] = useState<string | null>(null);
 
   const loadAdpRates = useCallback(async () => {
     try {
@@ -761,14 +561,35 @@ export const AdminDashboardPage: React.FC = () => {
       setAdpEarningsLoading(true);
       const params: any = {};
       if (adpEarningFilterStatus !== 'ALL') params.status = adpEarningFilterStatus;
-      const data = await adminApi.listAdpEarnings(params);
+      const [data, batches] = await Promise.all([
+        adminApi.listAdpEarnings(params),
+        adminApi.listAdpPayoutBatches().catch(() => []),
+      ]);
       setAdpEarnings(data || []);
+      setAdpPayoutBatches(batches || []);
     } catch (e) {
       console.warn('[Admin] Could not load earnings:', e);
     } finally {
       setAdpEarningsLoading(false);
     }
   }, [adpEarningFilterStatus]);
+
+  const handleApproveBankManually = async (operatorId: string, notes?: string) => {
+    if (!confirm('Confirm that this operator’s bank account details have been verified by Finance for payouts?')) return;
+    try {
+      setIsReverifyingBank(true);
+      const updated = await adminApi.approveAdpBankManually(operatorId, notes);
+      if (selectedApp && selectedApp.id === operatorId) {
+        setSelectedApp(updated);
+      }
+      showToast('✓ Operator bank account verified by Finance!');
+      await Promise.all([loadAdpApplications(), loadAdpEarnings()]);
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Bank approval failed');
+    } finally {
+      setIsReverifyingBank(false);
+    }
+  };
 
   const handleBatchPayout = async (operatorId: string, channel: 'TRANSACTPAY' | 'MANUAL') => {
     const unbatchedForOperator = adpEarnings.filter(
@@ -778,8 +599,15 @@ export const AdminDashboardPage: React.FC = () => {
       alert('No unbatched earnings available for this operator.');
       return;
     }
+    const operator = unbatchedForOperator[0]?.adpOperator;
+    const isBankOk = operator?.bankVerified === true || operator?.paymentVerificationStatus === 'APPROVED';
+    if (!isBankOk) {
+      alert('Operator bank details must be verified by Finance before initiating a payout.');
+      return;
+    }
+
     const totalNaira = unbatchedForOperator.reduce((sum, e) => sum + Number(e.amountCents || 0), 0) / 100;
-    if (!confirm(`Initiate payout of ₦${totalNaira.toLocaleString('en-NG', { minimumFractionDigits: 2 })} to ${unbatchedForOperator[0]?.adpOperator?.fullName} via ${channel}?`)) return;
+    if (!confirm(`Initiate payout of ₦${totalNaira.toLocaleString('en-NG', { minimumFractionDigits: 2 })} to ${operator?.fullName} via ${channel}?`)) return;
 
     try {
       setIsProcessingPayout(true);
@@ -788,13 +616,26 @@ export const AdminDashboardPage: React.FC = () => {
         earningIds: unbatchedForOperator.map((e) => e.id),
         channel,
       });
-      await adminApi.executeAdpPayoutBatch(batch.id);
-      showToast(`✓ Payout batch initiated for ${unbatchedForOperator[0]?.adpOperator?.fullName}!`);
+      const execRes = await adminApi.executeAdpPayoutBatch(batch.id);
+      showToast(execRes?.message || `✓ Payout batch initiated for ${operator?.fullName}!`);
       await loadAdpEarnings();
     } catch (err: any) {
       alert(err.response?.data?.message || err.message || 'Payout initiation failed');
     } finally {
       setIsProcessingPayout(false);
+    }
+  };
+
+  const handleVerifyPayoutBatch = async (batchId: string) => {
+    try {
+      setVerifyingBatchId(batchId);
+      const res = await adminApi.verifyAdpPayoutBatch(batchId);
+      showToast(res?.message || 'Payout status refreshed');
+      await loadAdpEarnings();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message || 'Payout requery failed');
+    } finally {
+      setVerifyingBatchId(null);
     }
   };
 
@@ -814,13 +655,13 @@ export const AdminDashboardPage: React.FC = () => {
       setProducts(data.map(mapToAdminProduct));
       setCategories(cats);
       setUnits(unitList);
-      if (Array.isArray(customerList) && customerList.length > 0) {
+      if (Array.isArray(customerList)) {
         setCustomers(customerList);
       }
-      if (Array.isArray(orderList) && orderList.length > 0) {
+      if (Array.isArray(orderList)) {
         setOrders(orderList);
       }
-      if (Array.isArray(txList) && txList.length > 0) {
+      if (Array.isArray(txList)) {
         setTransactions(txList);
       }
       if (statsData) {
@@ -899,29 +740,16 @@ export const AdminDashboardPage: React.FC = () => {
       const saved = localStorage.getItem('affy_delivery_fee_config');
       if (saved) {
         const p = JSON.parse(saved);
-        return {
-          withinZoneFeeNaira: (p.withinZoneFeeCents ?? 70000) / 100,
-          outsideZoneFeeNaira: (p.outsideZoneFeeCents ?? 80000) / 100,
-          pricingVersion: p.pricingVersion ?? 1,
-          pricingHistory: Array.isArray(p.pricingHistory) ? p.pricingHistory : [],
-          standardFeeNaira: (p.standardFeeCents ?? 150000) / 100,
-          freeDeliveryThresholdNaira: (p.freeDeliveryThresholdCents ?? 5000000) / 100,
-          expressFeeNaira: (p.expressFeeCents ?? 250000) / 100,
-          stateFeesNaira: {
-            'Ilesa Central (Roundabout, Isokun, Imo)': (p.stateFees?.['Ilesa Central (Roundabout, Isokun, Imo)'] ?? 120000) / 100,
-            'Ilesa West (Breweries, Omi Aladiye, Ereja)': (p.stateFees?.['Ilesa West (Breweries, Omi Aladiye, Ereja)'] ?? 150000) / 100,
-            'Ilesa East (Grammar School, Bolorunduro, Irojo)': (p.stateFees?.['Ilesa East (Grammar School, Bolorunduro, Irojo)'] ?? 150000) / 100,
-            'Ijebu-Jesa / Oriade': (p.stateFees?.['Ijebu-Jesa / Oriade'] ?? 200000) / 100,
-            'Ipetu-Ijesha': (p.stateFees?.['Ipetu-Ijesha'] ?? 250000) / 100,
-            'Ibokun / Obokun': (p.stateFees?.['Ibokun / Obokun'] ?? 220000) / 100,
-            'Osogbo (State Capital)': (p.stateFees?.['Osogbo (State Capital)'] ?? 300000) / 100,
-            'Ile-Ife (Campus & Town)': (p.stateFees?.['Ile-Ife (Campus & Town)'] ?? 300000) / 100,
-            'Other Osun State Locations': (p.stateFees?.['Other Osun State Locations'] ?? 350000) / 100,
-            Default: (p.stateFees?.Default ?? 150000) / 100,
-          },
-          updatedAt: p.updatedAt,
-          updatedBy: p.updatedBy,
-        };
+        if (typeof p.withinZoneFeeCents === 'number' && typeof p.outsideZoneFeeCents === 'number') {
+          return {
+            withinZoneFeeNaira: p.withinZoneFeeCents / 100,
+            outsideZoneFeeNaira: p.outsideZoneFeeCents / 100,
+            pricingVersion: p.pricingVersion ?? 1,
+            pricingHistory: Array.isArray(p.pricingHistory) ? p.pricingHistory : [],
+            updatedAt: p.updatedAt,
+            updatedBy: p.updatedBy,
+          };
+        }
       }
     } catch {}
     return {
@@ -929,46 +757,21 @@ export const AdminDashboardPage: React.FC = () => {
       outsideZoneFeeNaira: 800,
       pricingVersion: 1,
       pricingHistory: [],
-      standardFeeNaira: 1500,
-      freeDeliveryThresholdNaira: 50000,
-      expressFeeNaira: 2500,
-      stateFeesNaira: {
-        'Ilesa Central (Roundabout, Isokun, Imo)': 1200,
-        'Ilesa West (Breweries, Omi Aladiye, Ereja)': 1500,
-        'Ilesa East (Grammar School, Bolorunduro, Irojo)': 1500,
-        'Ijebu-Jesa / Oriade': 2000,
-        'Ipetu-Ijesha': 2500,
-        'Ibokun / Obokun': 2200,
-        'Osogbo (State Capital)': 3000,
-        'Ile-Ife (Campus & Town)': 3000,
-        'Other Osun State Locations': 3500,
-        Default: 1500,
-      },
     };
   });
 
   const [savingDeliveryFee, setSavingDeliveryFee] = useState(false);
 
-  // Sync delivery config from backend
+  // Sync delivery config from backend (single source of truth)
   useEffect(() => {
     adminApi.getDeliveryFee()
       .then((res: any) => {
-        if (res && (typeof res.withinZoneFeeCents === 'number' || typeof res.standardFeeCents === 'number')) {
-          const loadedStateFees: Record<string, number> = {};
-          if (res.stateFees && typeof res.stateFees === 'object') {
-            for (const [k, v] of Object.entries(res.stateFees)) {
-              loadedStateFees[k] = Number(v) / 100;
-            }
-          }
+        if (res && typeof res.withinZoneFeeCents === 'number') {
           const loaded: DeliveryFeeSettings = {
-            withinZoneFeeNaira: (res.withinZoneFeeCents ?? 70000) / 100,
+            withinZoneFeeNaira: res.withinZoneFeeCents / 100,
             outsideZoneFeeNaira: (res.outsideZoneFeeCents ?? 80000) / 100,
             pricingVersion: res.pricingVersion ?? 1,
             pricingHistory: Array.isArray(res.pricingHistory) ? res.pricingHistory : [],
-            standardFeeNaira: (res.standardFeeCents ?? 150000) / 100,
-            freeDeliveryThresholdNaira: (res.freeDeliveryThresholdCents ?? 5000000) / 100,
-            expressFeeNaira: (res.expressFeeCents ?? 250000) / 100,
-            stateFeesNaira: Object.keys(loadedStateFees).length > 0 ? loadedStateFees : deliveryConfig.stateFeesNaira,
             updatedAt: res.updatedAt,
             updatedBy: res.updatedBy,
           };
@@ -978,10 +781,6 @@ export const AdminDashboardPage: React.FC = () => {
             outsideZoneFeeCents: res.outsideZoneFeeCents,
             pricingVersion: res.pricingVersion,
             pricingHistory: res.pricingHistory,
-            standardFeeCents: res.standardFeeCents,
-            freeDeliveryThresholdCents: res.freeDeliveryThresholdCents,
-            expressFeeCents: res.expressFeeCents,
-            stateFees: res.stateFees,
             updatedAt: res.updatedAt,
             updatedBy: res.updatedBy,
           }));
@@ -996,9 +795,6 @@ export const AdminDashboardPage: React.FC = () => {
     e.preventDefault();
     const withinZone = Number(deliveryConfig.withinZoneFeeNaira);
     const outsideZone = Number(deliveryConfig.outsideZoneFeeNaira);
-    const standard = Number(deliveryConfig.standardFeeNaira);
-    const threshold = Number(deliveryConfig.freeDeliveryThresholdNaira);
-    const express = Number(deliveryConfig.expressFeeNaira);
 
     if (isNaN(withinZone) || withinZone < 0 || withinZone > 50000) {
       showToast('⚠️ Within-zone fee must be a non-negative number up to ₦50,000');
@@ -1008,31 +804,11 @@ export const AdminDashboardPage: React.FC = () => {
       showToast('⚠️ Outside-zone fee must be a non-negative number up to ₦50,000');
       return;
     }
-    if (isNaN(standard) || standard < 0 || standard > 500000) {
-      showToast('⚠️ Standard fee must be a non-negative number up to ₦500,000');
-      return;
-    }
-    if (isNaN(threshold) || threshold < 0 || threshold > 5000000) {
-      showToast('⚠️ Free delivery threshold must be a non-negative number up to ₦5,000,000');
-      return;
-    }
-    if (isNaN(express) || express < 0 || express > 500000) {
-      showToast('⚠️ Express fee must be a non-negative number up to ₦500,000');
-      return;
-    }
 
     setSavingDeliveryFee(true);
     const payload = {
       withinZoneFeeCents: Math.round(withinZone * 100),
       outsideZoneFeeCents: Math.round(outsideZone * 100),
-      standardFeeCents: Math.round(standard * 100),
-      freeDeliveryThresholdCents: Math.round(threshold * 100),
-      expressFeeCents: Math.round(express * 100),
-      stateFees: Object.entries(deliveryConfig.stateFeesNaira).reduce((acc, [k, v]) => {
-        const val = Number(v);
-        acc[k] = Math.round((isNaN(val) || val < 0 ? 0 : val) * 100);
-        return acc;
-      }, {} as Record<string, number>),
     };
 
     try {
@@ -1526,7 +1302,7 @@ export const AdminDashboardPage: React.FC = () => {
           >
             <span>⚙️ Set Delivery Fees</span>
             <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full text-[10px] font-bold">
-              ₦{Number(deliveryConfig.standardFeeNaira).toLocaleString()}
+              ₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()} / ₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()}
             </span>
           </button>
         )}
@@ -2346,15 +2122,13 @@ export const AdminDashboardPage: React.FC = () => {
                 <span className="text-lg">🚚</span>
                 <div>
                   <div className="text-xs font-bold text-slate-800">
-                    Standard Customer Delivery Fee:{' '}
+                    Delivery Fees:{' '}
                     <span className="text-emerald-700 font-black">
-                      ₦{Number(deliveryConfig.standardFeeNaira).toLocaleString()}
+                      ₦{Number(deliveryConfig.withinZoneFeeNaira).toLocaleString()} within-zone
                     </span>
-                    {deliveryConfig.freeDeliveryThresholdNaira > 0 && (
-                      <span className="ml-2 text-[11px] text-slate-500 font-semibold">
-                        (Free on orders over ₦{Number(deliveryConfig.freeDeliveryThresholdNaira).toLocaleString()})
-                      </span>
-                    )}
+                    <span className="ml-2 text-slate-500 font-semibold">
+                      / ₦{Number(deliveryConfig.outsideZoneFeeNaira).toLocaleString()} outside-zone
+                    </span>
                   </div>
                   <div className="text-[10px] text-slate-400">
                     Live rates synchronized with customer cart and checkout.
@@ -3132,11 +2906,11 @@ export const AdminDashboardPage: React.FC = () => {
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider font-bold border-b border-slate-100">
                   <tr>
                     <th className="px-6 py-4">#</th>
-                    <th className="px-6 py-4">Coverage Zone Name</th>
-                    <th className="px-6 py-4 text-center">Target ADPs</th>
-                    <th className="px-6 py-4 text-center">Active Verified ADPs</th>
-                    <th className="px-6 py-4 text-center">Total Applicants</th>
-                    <th className="px-6 py-4 text-center">Coverage Health</th>
+                    <th className="px-6 py-4">Zone Name</th>
+                    <th className="px-6 py-4 text-center">Registered Applicants</th>
+                    <th className="px-6 py-4 text-center">Approved Active ADPs</th>
+                    <th className="px-6 py-4 text-center">Pending Applications</th>
+                    <th className="px-6 py-4 text-center">Coverage Indicator</th>
                     <th className="px-6 py-4 text-center">Status</th>
                     <th className="px-6 py-4 text-right">Actions</th>
                   </tr>
@@ -3146,52 +2920,66 @@ export const AdminDashboardPage: React.FC = () => {
                     .filter((z) => !zoneSearchQuery || z.name.toLowerCase().includes(zoneSearchQuery.toLowerCase()))
                     .map((zone, idx) => {
                       const activeAdps = zone.activeAdps || 0;
+                      const pendingApps = zone.pendingApplications || 0;
+                      const totalApps = zone.totalApplications || 0;
                       const target = zone.targetAdpCount || 2;
                       const isTargetMet = activeAdps >= target;
-                      const isPartial = activeAdps > 0 && activeAdps < target;
+                      const isOneActive = activeAdps === 1 && !isTargetMet;
 
                       return (
-                        <tr key={zone.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr
+                          key={zone.id}
+                          onClick={() => {
+                            setAdpFilterZone(zone.id);
+                            setActiveTab('adp-applications');
+                          }}
+                          className="hover:bg-brand-50/40 cursor-pointer transition-colors"
+                          title={`Click to filter applications in ${zone.name}`}
+                        >
                           <td className="px-6 py-4 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
-                          <td className="px-6 py-4 font-extrabold text-slate-900 text-sm">
-                            {zone.name}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            <div className="inline-flex items-center gap-1">
-                              <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded text-xs">
-                                {target}
-                              </span>
+                          <td className="px-6 py-4">
+                            <span className="font-extrabold text-slate-900 text-sm block">{zone.name}</span>
+                            <span className="text-[10px] text-slate-400 font-medium inline-flex items-center gap-1 mt-0.5">
+                              <span>Target: {target}</span>
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   const val = prompt(`Enter new target ADP count for "${zone.name}":`, String(target));
                                   if (val && !isNaN(Number(val))) handleUpdateZoneTarget(zone, Number(val));
                                 }}
-                                className="text-[10px] text-slate-400 hover:text-brand-600 font-bold p-0.5"
-                                title="Edit target"
+                                className="text-slate-400 hover:text-brand-600 font-bold px-1"
+                                title="Edit target ADP count"
                               >
                                 ✏️
                               </button>
-                            </div>
+                            </span>
                           </td>
-                          <td className="px-6 py-4 text-center font-bold text-slate-800">
+                          <td className="px-6 py-4 text-center text-slate-700 font-bold">
+                            {totalApps}
+                          </td>
+                          <td className="px-6 py-4 text-center font-black text-emerald-700 text-sm">
                             {activeAdps}
                           </td>
-                          <td className="px-6 py-4 text-center text-slate-500 font-semibold">
-                            {zone.totalApplications || 0}
+                          <td className="px-6 py-4 text-center font-bold text-amber-700">
+                            {pendingApps}
                           </td>
                           <td className="px-6 py-4 text-center">
                             {isTargetMet ? (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                ✓ Target Reached ({activeAdps}/{target})
+                                ✓ Target reached ({activeAdps}+)
                               </span>
-                            ) : isPartial ? (
+                            ) : isOneActive ? (
                               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-700 border border-amber-200">
-                                ⚠ Insufficient ({activeAdps}/{target})
+                                ⚠ One active ADP (1)
+                              </span>
+                            ) : activeAdps === 0 ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">
+                                ✕ No active ADP (0)
                               </span>
                             ) : (
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-700 border border-rose-200">
-                                ✕ Not Covered (0/{target})
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-700 border border-amber-200">
+                                ⚠ {activeAdps} active ({activeAdps}/{target})
                               </span>
                             )}
                           </td>
@@ -3206,7 +2994,17 @@ export const AdminDashboardPage: React.FC = () => {
                               </span>
                             )}
                           </td>
-                          <td className="px-6 py-4 text-right">
+                          <td className="px-6 py-4 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAdpFilterZone(zone.id);
+                                setActiveTab('adp-applications');
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 transition-colors"
+                            >
+                              Filter Apps →
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleToggleZone(zone)}
@@ -3243,10 +3041,10 @@ export const AdminDashboardPage: React.FC = () => {
                   <span>UNILESA Delivery Partner Vetting</span>
                 </div>
                 <h2 className="text-xl font-black text-slate-900 tracking-tight">
-                  ADP Operator Applications & Multi-Track Verification
+                  ADP Operator Applications
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Three independent verification tracks (Student Identity, Hostel Location, and Bank Details) must be approved before activating an operator.
+                  Review hostel applications, check bank verification, and approve, reject, block, or reactivate delivery ports.
                 </p>
               </div>
 
@@ -3270,9 +3068,9 @@ export const AdminDashboardPage: React.FC = () => {
                 <span className="text-2xl font-black text-slate-900">{adpApplications.length}</span>
               </div>
               <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100">
-                <span className="text-xs text-amber-700 font-semibold block">Pending / Under Review</span>
+                <span className="text-xs text-amber-700 font-semibold block">Pending Review</span>
                 <span className="text-2xl font-black text-amber-800">
-                  {adpApplications.filter((a) => a.status === 'PENDING_REVIEW' || a.status === 'UNDER_VERIFICATION').length}
+                  {adpApplications.filter((a) => a.status === 'PENDING' || a.status === 'PENDING_REVIEW' || a.status === 'UNDER_VERIFICATION' || a.status === 'INFO_REQUESTED').length}
                 </span>
               </div>
               <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-100">
@@ -3282,7 +3080,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </span>
               </div>
               <div className="p-4 bg-rose-50 rounded-2xl border border-rose-100">
-                <span className="text-xs text-rose-700 font-semibold block">Suspended / Rejected</span>
+                <span className="text-xs text-rose-700 font-semibold block">Rejected / Blocked</span>
                 <span className="text-2xl font-black text-rose-800">
                   {adpApplications.filter((a) => a.status === 'REJECTED' || a.status === 'SUSPENDED' || a.status === 'BLOCKED').length}
                 </span>
@@ -3323,16 +3121,25 @@ export const AdminDashboardPage: React.FC = () => {
                   className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="PENDING_REVIEW">Pending Review</option>
-                  <option value="UNDER_VERIFICATION">Under Verification</option>
-                  <option value="INFO_REQUESTED">Info Requested</option>
+                  <option value="PENDING">Pending</option>
                   <option value="APPROVED">Approved</option>
                   <option value="REJECTED">Rejected</option>
-                  <option value="SUSPENDED">Suspended</option>
                   <option value="BLOCKED">Blocked</option>
                 </select>
               </div>
             </div>
+            {adpFilterZone !== 'ALL' && (
+              <div className="flex items-center gap-2 text-xs text-brand-700 bg-brand-50 px-3 py-2 rounded-xl w-max">
+                <span>Filtered by zone: <strong>{zones.find((z) => z.id === adpFilterZone)?.name || 'Selected Zone'}</strong></span>
+                <button
+                  type="button"
+                  onClick={() => setAdpFilterZone('ALL')}
+                  className="underline font-bold hover:text-brand-900 ml-1"
+                >
+                  Clear filter
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Applications Table */}
@@ -3341,12 +3148,12 @@ export const AdminDashboardPage: React.FC = () => {
               <table className="w-full text-left text-xs text-slate-600">
                 <thead className="bg-slate-50 border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-500 font-bold">
                   <tr>
-                    <th className="px-5 py-4">Reference & Date</th>
-                    <th className="px-5 py-4">Student Identity</th>
-                    <th className="px-5 py-4">Zone & Hostel</th>
-                    <th className="px-5 py-4 text-center">Track Statuses (Student / Hostel / Pay)</th>
-                    <th className="px-5 py-4 text-center">Overall Status</th>
-                    <th className="px-5 py-4 text-right">Action</th>
+                    <th className="px-5 py-4">Applicant & Matric</th>
+                    <th className="px-5 py-4">Hostel & Zone</th>
+                    <th className="px-5 py-4">Submission Date</th>
+                    <th className="px-5 py-4 text-center">Status</th>
+                    <th className="px-5 py-4 text-center">Bank Verification</th>
+                    <th className="px-5 py-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -3365,114 +3172,127 @@ export const AdminDashboardPage: React.FC = () => {
                     </tr>
                   ) : (
                     adpApplications.map((app) => {
-                      const isAllApproved =
-                        app.studentVerificationStatus === 'APPROVED' &&
-                        app.hostelVerificationStatus === 'APPROVED' &&
-                        app.paymentVerificationStatus === 'APPROVED';
+                      const cleanStatus = (app.status === 'APPROVED' ? 'Approved' : app.status === 'REJECTED' ? 'Rejected' : (app.status === 'BLOCKED' || app.status === 'SUSPENDED') ? 'Blocked' : 'Pending');
+                      const bankVerified = app.bankVerified === true || app.paymentVerificationStatus === 'APPROVED';
 
                       return (
                         <tr key={app.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="px-5 py-4">
-                            <span className="font-mono font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded text-[11px] block w-max">
+                            <span className="font-bold text-slate-900 block">{app.fullName}</span>
+                            <span className="font-mono text-slate-500 text-[11px] block">{app.matricNumber}</span>
+                            <span className="text-[11px] text-slate-400 block">{app.phone}</span>
+                            <span className="font-mono text-[10px] text-brand-700 bg-brand-50 px-1.5 py-0.5 rounded mt-1 inline-block">
                               {app.applicationReference}
                             </span>
-                            <span className="text-[10px] text-slate-400 block mt-1">
-                              {new Date(app.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                            </span>
                           </td>
 
                           <td className="px-5 py-4">
-                            <span className="font-bold text-slate-900 block">{app.fullName}</span>
-                            <span className="text-slate-500 text-[11px] block">{app.matricNumber} • {app.academicLevel}</span>
-                            <span className="text-[10px] text-slate-400 block">{app.faculty} ({app.department})</span>
-                          </td>
-
-                          <td className="px-5 py-4">
-                            <span className="font-bold text-slate-800 block">{app.coverageZone?.name || 'Assigned Zone'}</span>
-                            <span className="text-slate-600 text-[11px] block truncate max-w-[200px]" title={app.hostelAddress}>
-                              {app.hostelName}
+                            <span className="font-bold text-slate-800 block">{app.hostelName}</span>
+                            <span className="text-slate-600 text-[11px] block">{app.coverageZone?.name || 'Assigned Zone'}</span>
+                            <span className="text-[10px] text-slate-400 block truncate max-w-[180px]" title={app.hostelAddress}>
+                              {app.hostelAddress}
                             </span>
                           </td>
 
-                          <td className="px-5 py-4 text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              {/* Student Track */}
-                              <span
-                                title={`Student ID Track: ${app.studentVerificationStatus}`}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  app.studentVerificationStatus === 'APPROVED'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : app.studentVerificationStatus === 'REJECTED'
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                🎓 {app.studentVerificationStatus === 'APPROVED' ? '✓' : '…'}
-                              </span>
-
-                              {/* Hostel Track */}
-                              <span
-                                title={`Hostel Track: ${app.hostelVerificationStatus}`}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  app.hostelVerificationStatus === 'APPROVED'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : app.hostelVerificationStatus === 'REJECTED'
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                🏠 {app.hostelVerificationStatus === 'APPROVED' ? '✓' : '…'}
-                              </span>
-
-                              {/* Payment Track */}
-                              <span
-                                title={`Payment Track: ${app.paymentVerificationStatus}`}
-                                className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                  app.paymentVerificationStatus === 'APPROVED'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : app.paymentVerificationStatus === 'MANUAL_REVIEW'
-                                    ? 'bg-purple-100 text-purple-800'
-                                    : app.paymentVerificationStatus === 'REJECTED'
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
-                              >
-                                💳 {app.paymentVerificationStatus === 'APPROVED' ? '✓' : app.paymentVerificationStatus === 'MANUAL_REVIEW' ? '⚙️' : '…'}
-                              </span>
-                            </div>
+                          <td className="px-5 py-4 text-slate-500">
+                            {new Date(app.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                           </td>
 
                           <td className="px-5 py-4 text-center">
-                            {app.status === 'APPROVED' ? (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">
-                                ✓ Active Operator
+                            {cleanStatus === 'Approved' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                ✓ Approved
                               </span>
-                            ) : app.status === 'REJECTED' ? (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-rose-100 text-rose-800">
+                            ) : cleanStatus === 'Rejected' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
                                 ✕ Rejected
                               </span>
-                            ) : app.status === 'SUSPENDED' ? (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-purple-100 text-purple-800">
-                                ⏸️ Suspended
-                              </span>
-                            ) : isAllApproved ? (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-100 text-blue-800">
-                                ⭐ Ready to Activate
+                            ) : cleanStatus === 'Blocked' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-200 text-slate-800">
+                                ⛔ Blocked
                               </span>
                             ) : (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">
-                                ⏳ Under Review
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                ⏳ Pending
                               </span>
                             )}
                           </td>
 
-                          <td className="px-5 py-4 text-right">
+                          <td className="px-5 py-4 text-center">
+                            {bankVerified ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                ✓ Verified
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200" title={app.paymentVerificationNotes || 'Needs manual Finance check'}>
+                                ⚠️ Needs Manual Check
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="px-5 py-4 text-right space-x-1.5 whitespace-nowrap">
+                            {cleanStatus === 'Pending' && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isVerifying}
+                                  onClick={() => handleApproveOperator(app)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs transition"
+                                >
+                                  ✓ Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isVerifying}
+                                  onClick={() => handleOpenRejectModal(app)}
+                                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-xs transition"
+                                >
+                                  ✕ Reject
+                                </button>
+                              </>
+                            )}
+                            {cleanStatus === 'Approved' && (
+                              <button
+                                type="button"
+                                disabled={isVerifying}
+                                onClick={() => handleOpenBlockModal(app)}
+                                className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-lg text-xs transition"
+                              >
+                                ⛔ Block
+                              </button>
+                            )}
+                            {cleanStatus === 'Blocked' && (
+                              <button
+                                type="button"
+                                disabled={isVerifying}
+                                onClick={() => handleReactivateOperator(app)}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs transition"
+                              >
+                                🔄 Reactivate
+                              </button>
+                            )}
+                            {cleanStatus === 'Rejected' && (
+                              app.reopenedForCorrection ? (
+                                <span className="px-2 py-1 bg-amber-50 text-amber-700 border border-amber-200 font-bold rounded-lg text-[10px]">
+                                  🔓 Reopened
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isVerifying}
+                                  onClick={() => handleReopenOperator(app)}
+                                  className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-xs transition"
+                                >
+                                  🔓 Reopen
+                                </button>
+                              )
+                            )}
                             <button
                               type="button"
                               onClick={() => handleOpenAppDetails(app)}
-                              className="px-3 py-1.5 bg-brand-600 hover:bg-brand-700 text-white font-bold rounded-xl text-xs transition shadow-2xs"
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-xs transition"
                             >
-                              Inspect & Verify
+                              Details
                             </button>
                           </td>
                         </tr>
@@ -3657,6 +3477,7 @@ export const AdminDashboardPage: React.FC = () => {
                     );
                     const operator = opEarnings[0]?.adpOperator;
                     const totalCents = opEarnings.reduce((sum, e) => sum + Number(e.amountCents || 0), 0);
+                    const isBankVerified = operator?.bankVerified === true || operator?.paymentVerificationStatus === 'APPROVED';
 
                     return (
                       <tr key={operatorId} className="hover:bg-slate-50/70">
@@ -3673,8 +3494,19 @@ export const AdminDashboardPage: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3.5">
-                          {operator?.bankName} ({operator?.accountNumberMasked})
-                          <span className="block text-[10px] text-emerald-700 font-semibold">
+                          <div className="flex items-center gap-1.5">
+                            <span>{operator?.bankName} ({operator?.accountNumberMasked})</span>
+                            {isBankVerified ? (
+                              <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[9px] font-bold">
+                                ✓ Verified
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[9px] font-bold">
+                                ⚠️ Pending Finance
+                              </span>
+                            )}
+                          </div>
+                          <span className="block text-[10px] text-emerald-700 font-semibold mt-0.5">
                             {operator?.nameEnquiryVerifiedName || operator?.accountName}
                           </span>
                         </td>
@@ -3685,22 +3517,36 @@ export const AdminDashboardPage: React.FC = () => {
                           ₦{(totalCents / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </td>
                         <td className="px-4 py-3.5 text-right space-x-2">
-                          <button
-                            type="button"
-                            disabled={isProcessingPayout}
-                            onClick={() => handleBatchPayout(operatorId, 'TRANSACTPAY')}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
-                          >
-                            ⚡ TransactPay
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isProcessingPayout}
-                            onClick={() => handleBatchPayout(operatorId, 'MANUAL')}
-                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs transition"
-                          >
-                            🏦 Manual
-                          </button>
+                          {!isBankVerified ? (
+                            <button
+                              type="button"
+                              disabled={isReverifyingBank}
+                              onClick={() => handleApproveBankManually(operatorId)}
+                              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
+                              title="Verify bank details before initiating payout"
+                            >
+                              ✓ Verify Bank (Finance)
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isProcessingPayout}
+                                onClick={() => handleBatchPayout(operatorId, 'TRANSACTPAY')}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-2xs"
+                              >
+                                ⚡ TransactPay
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isProcessingPayout}
+                                onClick={() => handleBatchPayout(operatorId, 'MANUAL')}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs transition"
+                              >
+                                🏦 Manual
+                              </button>
+                            </>
+                          )}
                         </td>
                       </tr>
                     );
@@ -3709,6 +3555,92 @@ export const AdminDashboardPage: React.FC = () => {
                     <tr>
                       <td colSpan={6} className="text-center py-6 text-slate-400">
                         No pending unpaid operator earnings right now. All verified collections are up to date.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Payout Batches & TransactPay Requery Verification */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Payout Batches &amp; Settlement Verification</h3>
+                <p className="text-[11px] text-slate-500">
+                  TransactPay payouts queued with code 00 stay Pending until verified via Requery before marking earnings Paid.
+                </p>
+              </div>
+              <span className="text-xs font-bold text-slate-500">{adpPayoutBatches.length} Batches</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider border-b border-slate-100">
+                  <tr>
+                    <th className="px-4 py-3">Batch Reference</th>
+                    <th className="px-4 py-3">Operator</th>
+                    <th className="px-4 py-3">Channel</th>
+                    <th className="px-4 py-3 text-center">Items</th>
+                    <th className="px-4 py-3 text-right">Amount (₦)</th>
+                    <th className="px-4 py-3 text-center">Status</th>
+                    <th className="px-4 py-3 text-right">Verification</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {adpPayoutBatches.map((batch) => (
+                    <tr key={batch.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3">
+                        <span className="font-mono font-bold text-slate-800 block">{batch.batchReference}</span>
+                        <span className="text-[10px] text-slate-400 font-mono block">{batch.clientReference}</span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="font-bold text-slate-900 block">{batch.adpOperator?.fullName || 'Operator'}</span>
+                        <span className="text-[10px] text-slate-400 block">{batch.adpOperator?.hostelName}</span>
+                      </td>
+                      <td className="px-4 py-3 font-semibold">{batch.channel}</td>
+                      <td className="px-4 py-3 text-center font-bold">{batch.earningsCount}</td>
+                      <td className="px-4 py-3 text-right font-black text-emerald-700">
+                        ₦{(Number(batch.totalAmountCents || 0) / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            batch.status === 'SUCCESSFUL'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : batch.status === 'FAILED'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {batch.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {batch.status === 'PENDING' && batch.channel === 'TRANSACTPAY' ? (
+                          <button
+                            type="button"
+                            disabled={verifyingBatchId === batch.id}
+                            onClick={() => handleVerifyPayoutBatch(batch.id)}
+                            className="px-3 py-1 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white font-bold rounded-lg text-[11px] transition"
+                          >
+                            {verifyingBatchId === batch.id ? 'Requerying...' : '🔍 Verify Requery'}
+                          </button>
+                        ) : batch.paidAt ? (
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(batch.paidAt).toLocaleDateString('en-GB')}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {adpPayoutBatches.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="text-center py-6 text-slate-400">
+                        No payout batches created yet.
                       </td>
                     </tr>
                   )}
@@ -3822,301 +3754,198 @@ export const AdminDashboardPage: React.FC = () => {
 
             {/* Modal Body */}
             <div className="p-6 space-y-6 overflow-y-auto flex-1">
-              {/* Top Banner: Verification Readiness */}
-              {selectedApp.studentVerificationStatus === 'APPROVED' &&
-              selectedApp.hostelVerificationStatus === 'APPROVED' &&
-              selectedApp.paymentVerificationStatus === 'APPROVED' &&
-              !selectedApp.isActive ? (
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between">
-                  <div>
-                    <span className="font-bold text-emerald-900 block text-sm">
-                      ✓ All 3 Verification Tracks Approved!
-                    </span>
-                    <span className="text-emerald-700 text-[11px]">
-                      This applicant is eligible to become an active delivery port operator.
-                    </span>
+              {/* Status Banner */}
+              <div className="p-4 rounded-2xl flex items-center justify-between border bg-slate-50 border-slate-200">
+                <div>
+                  <div className="font-bold text-sm text-slate-800 flex items-center gap-2">
+                    <span>Application Status:</span>
+                    {selectedApp.status === 'APPROVED' ? (
+                      <span className="text-emerald-700">✓ Approved & Active</span>
+                    ) : selectedApp.status === 'REJECTED' ? (
+                      <span className="text-rose-700">✕ Rejected</span>
+                    ) : selectedApp.status === 'BLOCKED' || selectedApp.status === 'SUSPENDED' ? (
+                      <span className="text-slate-800">⛔ Blocked</span>
+                    ) : (
+                      <span className="text-amber-700">⏳ Pending Review</span>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleApproveOperator}
-                    disabled={isVerifying}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm transition"
-                  >
-                    {isVerifying ? 'Activating...' : '🚀 Activate Delivery Port'}
-                  </button>
+                  <span className="text-[11px] text-slate-500">
+                    Hostel port serving coverage zone: <strong>{selectedApp.coverageZone?.name || 'Assigned Zone'}</strong>
+                  </span>
                 </div>
-              ) : selectedApp.isActive ? (
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between">
-                  <div>
-                    <span className="font-bold text-emerald-900 block text-sm">
-                      ✓ Currently Active ADP Operator
-                    </span>
-                    <span className="text-emerald-700 text-[11px]">
-                      Serving coverage zone: {selectedApp.coverageZone?.name || 'UNILESA Zone'}
-                    </span>
-                  </div>
-                  <div className="flex gap-2">
+
+                <div className="flex items-center gap-2">
+                  {selectedApp.status !== 'APPROVED' && (
                     <button
                       type="button"
-                      onClick={() => setShowSuspendModal(true)}
-                      className="px-3 py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold rounded-xl text-xs transition"
+                      disabled={isVerifying}
+                      onClick={() => handleApproveOperator(selectedApp)}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition"
                     >
-                      ⏸️ Suspend
+                      ✓ Approve
                     </button>
+                  )}
+                  {selectedApp.status !== 'REJECTED' && (
                     <button
                       type="button"
-                      onClick={() => setShowBlockModal(true)}
-                      className="px-3 py-1.5 bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold rounded-xl text-xs transition"
+                      disabled={isVerifying}
+                      onClick={() => handleOpenRejectModal(selectedApp)}
+                      className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition"
                     >
-                      🚫 Block
+                      ✕ Reject
                     </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Grid: 3 Verification Tracks */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Track 1: Student Identity */}
-                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold uppercase tracking-wider text-slate-700 text-[11px]">
-                      🎓 Student Identity
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        selectedApp.studentVerificationStatus === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : selectedApp.studentVerificationStatus === 'REJECTED'
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
+                  )}
+                  {selectedApp.status === 'APPROVED' && (
+                    <button
+                      type="button"
+                      disabled={isVerifying}
+                      onClick={() => handleOpenBlockModal(selectedApp)}
+                      className="px-3.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold rounded-xl text-xs transition"
                     >
-                      {selectedApp.studentVerificationStatus}
-                    </span>
-                  </div>
+                      ⛔ Block
+                    </button>
+                  )}
+                  {(selectedApp.status === 'BLOCKED' || selectedApp.status === 'SUSPENDED') && (
+                    <button
+                      type="button"
+                      disabled={isVerifying}
+                      onClick={() => handleReactivateOperator(selectedApp)}
+                      className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition"
+                    >
+                      🔄 Reactivate
+                    </button>
+                  )}
+                </div>
+              </div>
 
+              {selectedApp.rejectionReason && (
+                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800">
+                  <strong>Rejection Reason:</strong> {selectedApp.rejectionReason}
+                </div>
+              )}
+
+              {/* Personal & Hostel Details Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
+                  <span className="font-bold uppercase tracking-wider text-slate-700 text-[11px] block">
+                    👤 Personal Information
+                  </span>
                   <div className="space-y-1 text-slate-600 text-[11px]">
-                    <div><strong>Faculty:</strong> {selectedApp.faculty}</div>
-                    <div><strong>Dept:</strong> {selectedApp.department}</div>
-                    <div><strong>Level:</strong> {selectedApp.academicLevel}</div>
+                    <div><strong>Full Name:</strong> {selectedApp.fullName}</div>
+                    <div><strong>Matriculation:</strong> <span className="font-mono font-bold text-slate-800">{selectedApp.matricNumber}</span></div>
                     <div><strong>Phone:</strong> {selectedApp.phone}</div>
                     <div><strong>Email:</strong> {selectedApp.email}</div>
-                  </div>
-
-                  {/* Document View Button */}
-                  <div className="pt-2 border-t border-slate-200">
-                    {loadingDocUrl ? (
-                      <span className="text-slate-400 text-[11px]">Loading doc...</span>
-                    ) : selectedDocUrl ? (
-                      <a
-                        href={selectedDocUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold rounded-xl text-[11px] transition"
-                      >
-                        <span>📄</span>
-                        <span>View Student ID (Signed URL)</span>
-                      </a>
-                    ) : (
-                      <span className="text-slate-400 text-[11px]">Doc link unavailable</span>
-                    )}
-                  </div>
-
-                  {/* Track Actions */}
-                  <div className="flex gap-1.5 pt-2">
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('STUDENT', 'APPROVED')}
-                      className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ✓ Approve
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('STUDENT', 'INFO_REQUESTED')}
-                      className="flex-1 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ❓ Info
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('STUDENT', 'REJECTED')}
-                      className="flex-1 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ✕ Reject
-                    </button>
+                    <div><strong>Submitted:</strong> {new Date(selectedApp.createdAt).toLocaleString('en-GB')}</div>
                   </div>
                 </div>
 
-                {/* Track 2: Hostel Location */}
-                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold uppercase tracking-wider text-slate-700 text-[11px]">
-                      🏠 Hostel Location
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        selectedApp.hostelVerificationStatus === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : selectedApp.hostelVerificationStatus === 'REJECTED'
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {selectedApp.hostelVerificationStatus}
-                    </span>
-                  </div>
-
+                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-2">
+                  <span className="font-bold uppercase tracking-wider text-slate-700 text-[11px] block">
+                    🏠 Hostel Location
+                  </span>
                   <div className="space-y-1 text-slate-600 text-[11px]">
-                    <div><strong>Hostel:</strong> {selectedApp.hostelName}</div>
+                    <div><strong>Hostel Name:</strong> {selectedApp.hostelName}</div>
                     <div><strong>Address:</strong> {selectedApp.hostelAddress}</div>
-                    <div><strong>Landmark:</strong> {selectedApp.closestLandmark || 'None provided'}</div>
-                    <div><strong>Zone:</strong> {selectedApp.coverageZone?.name}</div>
-                  </div>
-
-                  {/* Track Actions */}
-                  <div className="flex gap-1.5 pt-6">
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('HOSTEL', 'APPROVED')}
-                      className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ✓ Approve
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('HOSTEL', 'INFO_REQUESTED')}
-                      className="flex-1 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ❓ Info
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('HOSTEL', 'REJECTED')}
-                      className="flex-1 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ✕ Reject
-                    </button>
-                  </div>
-                </div>
-
-                {/* Track 3: Payment Details */}
-                <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold uppercase tracking-wider text-slate-700 text-[11px]">
-                      💳 Payment & Bank
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        selectedApp.paymentVerificationStatus === 'APPROVED'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : selectedApp.paymentVerificationStatus === 'MANUAL_REVIEW'
-                          ? 'bg-purple-100 text-purple-800'
-                          : selectedApp.paymentVerificationStatus === 'REJECTED'
-                          ? 'bg-rose-100 text-rose-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {selectedApp.paymentVerificationStatus}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5 text-slate-600 text-[11px]">
-                    <div><strong>Bank:</strong> {selectedApp.bankName}</div>
-                    <div className="flex items-center gap-2">
-                      <strong>NUBAN:</strong>
-                      {revealedBankDetails[selectedApp.id] ? (
-                        <span className="font-mono font-bold text-slate-900 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
-                          🔓 {revealedBankDetails[selectedApp.id]}
-                        </span>
-                      ) : (
-                        <span className="font-mono">{selectedApp.accountNumberMasked}</span>
-                      )}
-                      {!revealedBankDetails[selectedApp.id] ? (
-                        <button
-                          type="button"
-                          disabled={isRevealingBank}
-                          onClick={() => handleRevealBankDetails(selectedApp.id)}
-                          className="text-[10px] text-brand-600 hover:text-brand-800 underline font-semibold disabled:opacity-40"
-                          title="Decrypts full account number. Access is immutably logged to AuditLog."
-                        >
-                          {isRevealingBank ? 'Decrypting...' : 'Reveal (Audit Logged)'}
-                        </button>
-                      ) : (
-                        <span className="text-[9px] text-amber-700 font-semibold">(Access Logged)</span>
-                      )}
-                    </div>
-                    <div><strong>Claimed Name:</strong> {selectedApp.accountName}</div>
-                    {selectedApp.nameEnquiryVerifiedName && (
-                      <div className="text-emerald-700">
-                        <strong>TransactPay Confirmed:</strong> {selectedApp.nameEnquiryVerifiedName}
+                    <div><strong>Coverage Zone:</strong> {selectedApp.coverageZone?.name || 'Assigned Zone'}</div>
+                    {selectedApp.latitude && selectedApp.longitude ? (
+                      <div className="text-emerald-700 font-mono text-[10px]">
+                        <strong>GPS Pin:</strong> {selectedApp.latitude}, {selectedApp.longitude}
                       </div>
+                    ) : (
+                      <div className="text-slate-400 text-[10px]">GPS Pin: Not provided</div>
                     )}
-                    {selectedApp.paymentVerificationNotes && (
-                      <div className="p-2 bg-slate-100 rounded-lg text-[10px] text-slate-700 border border-slate-200">
-                        <strong>Enquiry Note:</strong> {selectedApp.paymentVerificationNotes}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Re-verify Bank Action */}
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      disabled={isReverifyingBank}
-                      onClick={() => handleReverifyBank(selectedApp.id)}
-                      className="w-full py-1 bg-slate-200 hover:bg-slate-300 disabled:opacity-40 text-slate-700 font-bold rounded-lg text-[10px] transition flex items-center justify-center gap-1"
-                    >
-                      {isReverifyingBank ? 'Re-querying TransactPay...' : '🔄 Re-query TransactPay Name Enquiry'}
-                    </button>
-                  </div>
-
-                  {/* Track Actions */}
-                  <div className="flex gap-1.5 pt-2">
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('PAYMENT', 'APPROVED')}
-                      className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ✓ Approve
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('PAYMENT', 'MANUAL_REVIEW')}
-                      className="flex-1 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ⚙️ Review
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isVerifying}
-                      onClick={() => handleVerifyTrack('PAYMENT', 'REJECTED')}
-                      className="flex-1 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-lg text-[10px] transition"
-                    >
-                      ✕ Reject
-                    </button>
                   </div>
                 </div>
               </div>
 
-              {/* Notes Input for Track Decisions */}
+              {/* Bank Details Review */}
+              <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold uppercase tracking-wider text-slate-700 text-[11px]">
+                    💳 Bank Details (Finance & Payouts)
+                  </span>
+                  {(selectedApp.bankVerified || selectedApp.paymentVerificationStatus === 'APPROVED') ? (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                      ✓ Verified
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
+                      ⚠️ Needs Manual Check
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-600 text-[11px]">
+                  <div><strong>Bank Name:</strong> {selectedApp.bankName}</div>
+                  <div><strong>Account Name:</strong> {selectedApp.accountName}</div>
+                  <div className="flex items-center gap-2 sm:col-span-2">
+                    <strong>NUBAN:</strong>
+                    {revealedBankDetails[selectedApp.id] ? (
+                      <span className="font-mono font-bold text-slate-900 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">
+                        🔓 {revealedBankDetails[selectedApp.id]}
+                      </span>
+                    ) : (
+                      <span className="font-mono">{selectedApp.accountNumberMasked}</span>
+                    )}
+                    {!revealedBankDetails[selectedApp.id] ? (
+                      <button
+                        type="button"
+                        disabled={isRevealingBank}
+                        onClick={() => handleRevealBankDetails(selectedApp.id)}
+                        className="text-[10px] text-brand-600 hover:text-brand-800 underline font-semibold disabled:opacity-40"
+                        title="Decrypts full account number. Access is immutably logged to AuditLog."
+                      >
+                        {isRevealingBank ? 'Decrypting...' : 'Reveal (Audit Logged)'}
+                      </button>
+                    ) : (
+                      <span className="text-[9px] text-amber-700 font-semibold">(Access Logged)</span>
+                    )}
+                  </div>
+
+                  {selectedApp.nameEnquiryVerifiedName && (
+                    <div className="text-emerald-700 sm:col-span-2">
+                      <strong>TransactPay Confirmed:</strong> {selectedApp.nameEnquiryVerifiedName}
+                    </div>
+                  )}
+                  {selectedApp.paymentVerificationNotes && (
+                    <div className="p-2 bg-slate-100 rounded-lg text-[10px] text-slate-700 border border-slate-200 sm:col-span-2">
+                      <strong>Enquiry Note:</strong> {selectedApp.paymentVerificationNotes}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-1 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isReverifyingBank}
+                    onClick={() => handleReverifyBank(selectedApp.id)}
+                    className="py-1.5 px-3 bg-slate-200 hover:bg-slate-300 disabled:opacity-40 text-slate-700 font-bold rounded-lg text-[10px] transition inline-flex items-center gap-1"
+                  >
+                    {isReverifyingBank ? 'Re-querying TransactPay...' : '🔄 Re-query TransactPay Name Enquiry'}
+                  </button>
+                  {!(selectedApp.bankVerified || selectedApp.paymentVerificationStatus === 'APPROVED') && (
+                    <button
+                      type="button"
+                      disabled={isReverifyingBank}
+                      onClick={() => handleApproveBankManually(selectedApp.id, verificationNotes)}
+                      className="py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold rounded-lg text-[10px] transition inline-flex items-center gap-1"
+                    >
+                      ✓ Verify Bank Manually (Finance)
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Decision Notes */}
               <div>
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                  Verification Decision Notes (Recorded in Immutable Audit Log)
+                  Approval / Verification Notes (Recorded in Audit Log)
                 </label>
                 <input
                   type="text"
                   value={verificationNotes}
                   onChange={(e) => setVerificationNotes(e.target.value)}
-                  placeholder="e.g. Student ID matched with UNILESA department database..."
+                  placeholder="e.g. Verified with hostel student executive..."
                   className="w-full h-10 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
               </div>
@@ -4125,7 +3954,7 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="border-t border-slate-100 pt-4">
                 <h4 className="font-bold text-slate-800 text-xs mb-3">Verification History Audit Trail</h4>
                 {selectedApp.histories && selectedApp.histories.length > 0 ? (
-                  <div className="space-y-2 max-h-40 overflow-y-auto">
+                  <div className="space-y-2 max-h-36 overflow-y-auto">
                     {selectedApp.histories.map((h: any) => (
                       <div key={h.id} className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-[11px] flex justify-between items-center">
                         <div>
@@ -4144,6 +3973,7 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
             </div>
 
+            {/* Modal Footer */}
             {/* Modal Footer */}
             <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end">
               <button
@@ -4194,14 +4024,14 @@ export const AdminDashboardPage: React.FC = () => {
       {showBlockModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-fadeIn">
           <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-100 text-xs space-y-4">
-            <h3 className="text-base font-bold text-rose-700">Block Delivery Port Operator Permanently</h3>
-            <p className="text-slate-500">Provide an official reason for permanently blocking {selectedApp?.fullName}.</p>
+            <h3 className="text-base font-bold text-rose-700">Block Delivery Port Operator</h3>
+            <p className="text-slate-500">Provide an official reason for blocking {selectedApp?.fullName}. This will hide them from checkout and prevent order assignment.</p>
             <textarea
               rows={3}
               value={suspensionReasonInput}
               onChange={(e) => setSuspensionReasonInput(e.target.value)}
-              placeholder="e.g. Policy violation or fraudulent matriculation documents..."
-              className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-xs focus:ring-2 focus:ring-rose-500"
+              placeholder="e.g. Host port unresponsive or student graduated..."
+              className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-xs focus:ring-2 focus:ring-brand-500"
             />
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -4215,7 +4045,73 @@ export const AdminDashboardPage: React.FC = () => {
                 disabled={isVerifying}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition"
               >
-                Confirm Permanent Block
+                Confirm Block
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Reject Modal (Milestone 4) */}
+      {showRejectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-fadeIn">
+          <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-slate-100 text-xs space-y-4">
+            <div>
+              <h3 className="text-base font-black text-rose-700">Reject Delivery Port Application</h3>
+              <p className="text-slate-500 mt-1">
+                Select or specify the official reason for rejecting {rejectAppTarget?.fullName}. This reason will be clearly displayed to the applicant on their status page.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                Reason *
+              </label>
+              <select
+                value={rejectReasonChoice}
+                onChange={(e) => setRejectReasonChoice(e.target.value)}
+                className="w-full h-11 px-3 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500 font-medium"
+              >
+                <option value="Matriculation could not be verified">Matriculation could not be verified</option>
+                <option value="Hostel not in coverage zone">Hostel not in coverage zone</option>
+                <option value="Duplicate application">Duplicate application</option>
+                <option value="Other">Other (custom reason)</option>
+              </select>
+            </div>
+
+            {rejectReasonChoice === 'Other' && (
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Custom Rejection Explanation *
+                </label>
+                <textarea
+                  rows={3}
+                  value={rejectReasonCustom}
+                  onChange={(e) => setRejectReasonCustom(e.target.value)}
+                  placeholder="Enter detailed reason visible to the applicant..."
+                  className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 text-xs focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowRejectModal(false);
+                  setRejectAppTarget(null);
+                }}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReject}
+                disabled={isVerifying}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs transition shadow-sm"
+              >
+                {isVerifying ? 'Rejecting...' : 'Confirm Rejection'}
               </button>
             </div>
           </div>

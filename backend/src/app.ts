@@ -39,18 +39,9 @@ if (!process.env.RESEND_API_KEY && process.env.RESEND_KEY) {
 if (!process.env.RESEND_FROM_EMAIL || process.env.RESEND_FROM_EMAIL.includes('onboarding@resend.dev')) {
   process.env.RESEND_FROM_EMAIL = 'Affy FoodBank <noreply@affyfoodbank.com.ng>';
 }
-if (!process.env.SUPABASE_URL) {
-  process.env.SUPABASE_URL = 'https://jtwrnpqyvypvljgywwau.supabase.co';
-}
-if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-  process.env.SUPABASE_SERVICE_ROLE_KEY =
-    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0d3JucHF5dnlwdmxqZ3l3d2F1Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5MTQ5Mjk1OCwiZXhwIjoyMTA3MDY4OTU4fQ.E1rdcNicpDbxVWGSLQnrLeEJFoWy5lE5FWBMEsNwFj0';
-}
-if (!process.env.JWT_SECRET) {
-  process.env.JWT_SECRET =
-    process.env.SUPABASE_JWT_SECRET ||
-    '7H4llDStpfCmtxVBUpCHs8dsynsEgVopYloaECF+Z5yDHbpe7LcwRaR/yIQlrE1e6snoZDiKdkpwclOZufh4yg==';
-}
+// No hardcoded credential fallbacks. Production must provide SUPABASE_URL,
+// SUPABASE_SERVICE_ROLE_KEY and JWT_SECRET explicitly; missing values fail closed.
+
 
 // Enable JSON serialization of BigInt fields returned by Prisma
 (BigInt.prototype as any).toJSON = function () {
@@ -60,21 +51,40 @@ if (!process.env.JWT_SECRET) {
 
 const app = express();
 
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://www.affyfoodbank.com.ng',
+  'https://affyfoodbank.com.ng',
+];
+
+function getAllowedOrigins(): string[] {
+  const configured = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  return Array.from(new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured]));
+}
+
 // ─── Global Middlewares ────────────────────────────────────────────────────────
 app.use(helmet());
 app.use(
   cors({
     origin: (origin, callback) => {
+      // Same-origin/server-to-server requests have no Origin header.
       if (!origin) return callback(null, true);
-      if (
-        origin.includes('localhost') ||
-        origin.includes('127.0.0.1') ||
-        origin.endsWith('.vercel.app') ||
-        origin === process.env.CORS_ORIGIN
-      ) {
+
+      const normalized = origin.replace(/\/$/, '');
+      const allowed = getAllowedOrigins();
+      const isDevOrigin =
+        process.env.NODE_ENV !== 'production' &&
+        (origin.includes('localhost') ||
+          origin.includes('127.0.0.1') ||
+          origin.endsWith('.vercel.app'));
+
+      if (allowed.includes(normalized) || isDevOrigin) {
         return callback(null, true);
       }
-      return callback(null, true);
+      // Omit CORS headers instead of throwing; the browser blocks the response.
+      return callback(null, false);
     },
     credentials: true,
   }),
@@ -137,38 +147,26 @@ app.get(['/delivery-fee', '/api/delivery-fee', `${API}/delivery-fee`], async (_r
 
 // ─── Health Check ──────────────────────────────────────────────────────────────
 app.get(['/health', '/api/health', '/api/v1/health'], (_req: Request, res: Response) => {
-  const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_PRISMA_URL || process.env.POSTGRES_URL;
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
-    env: {
-      NODE_ENV: process.env.NODE_ENV || 'not set',
-      DATABASE_URL: dbUrl ? `SET (${dbUrl.split('@').pop()?.split('/')[0] || 'host hidden'})` : 'NOT SET ⚠️',
-      JWT_SECRET: process.env.JWT_SECRET ? 'SET ✓' : 'NOT SET ⚠️',
-      CORS_ORIGIN: process.env.CORS_ORIGIN || 'not set',
-    },
+    environment: process.env.NODE_ENV || 'not set',
   });
 });
 
-// ─── Diagnostics (safe — no secrets exposed) ───────────────────────────────────
+// ─── Diagnostics (safe — no secrets or infrastructure details exposed) ────────
 app.get(['/api/v1/diagnostics', '/api/diagnostics'], async (_req: Request, res: Response) => {
-  const dbUrl = process.env.DATABASE_URL || process.env.POSTGRES_PRISMA_URL || process.env.POSTGRES_URL;
   let dbPing: string;
   try {
     const prisma = (await import('./prisma/client')).default;
     await (prisma as any).$queryRaw`SELECT 1`;
-    dbPing = 'connected ✓';
-  } catch (e: any) {
-    dbPing = `failed: ${e.message}`;
+    dbPing = 'connected';
+  } catch {
+    dbPing = 'unavailable';
   }
   res.json({
     status: 'ok',
     timestamp: new Date().toISOString(),
-    env: {
-      DATABASE_URL: dbUrl ? 'SET ✓' : 'NOT SET ⚠️',
-      JWT_SECRET: process.env.JWT_SECRET ? 'SET ✓' : 'NOT SET ⚠️',
-      NODE_ENV: process.env.NODE_ENV || 'not set',
-    },
     database: dbPing,
   });
 });

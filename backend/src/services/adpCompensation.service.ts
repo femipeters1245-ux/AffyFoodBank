@@ -275,6 +275,7 @@ export class AdpCompensationService {
   /**
    * Creates a Payout Batch for an operator's approved/pending earnings.
    * Atomically locks the earnings to this batch to prevent double-payouts.
+   * Enforces Finance bank verification gate before payouts can be created.
    */
   async createPayoutBatch(params: {
     operatorId: string;
@@ -286,19 +287,70 @@ export class AdpCompensationService {
       throw new BadRequestError('Must select at least one earning to create a payout batch');
     }
 
-    const operator = await prisma.adpOperator.findUnique({
-      where: { id: params.operatorId },
-    });
+    let operator: any = null;
+    let useSupabase = false;
+    try {
+      operator = await prisma.adpOperator.findUnique({
+        where: { id: params.operatorId },
+      });
+    } catch {
+      useSupabase = true;
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('*')
+          .eq('id', params.operatorId)
+          .maybeSingle();
+        operator = data;
+      }
+    }
+
     if (!operator) throw new NotFoundError('Operator not found');
 
-    const earnings = await prisma.adpEarning.findMany({
-      where: {
-        id: { in: params.earningIds },
-        adpOperatorId: params.operatorId,
-        status: { in: ['PENDING', 'APPROVED'] },
-        payoutBatchId: null, // Must not be already in an active batch
-      },
-    });
+    // Enforce Finance bank verification gate before payout
+    const bankExplicitlyUnverified = operator.bankVerified === false;
+    const paymentPending =
+      operator.paymentVerificationStatus &&
+      operator.paymentVerificationStatus !== 'APPROVED' &&
+      operator.bankVerified !== true;
+
+    if (bankExplicitlyUnverified && operator.paymentVerificationStatus !== 'APPROVED') {
+      throw new BadRequestError(
+        'Bank details must be verified by Finance before initiating a payout for this operator.'
+      );
+    }
+    if (paymentPending) {
+      throw new BadRequestError(
+        'Bank details require manual Finance verification before payout can be executed.'
+      );
+    }
+
+    let earnings: any[] = [];
+    if (!useSupabase) {
+      try {
+        earnings = await prisma.adpEarning.findMany({
+          where: {
+            id: { in: params.earningIds },
+            adpOperatorId: params.operatorId,
+            status: { in: ['PENDING', 'APPROVED'] },
+            payoutBatchId: null, // Must not be already in an active batch
+          },
+        });
+      } catch {
+        useSupabase = true;
+      }
+    }
+
+    if (useSupabase && supabaseAdmin) {
+      const { data } = await supabaseAdmin
+        .from('AdpEarning')
+        .select('*')
+        .in('id', params.earningIds)
+        .eq('adpOperatorId', params.operatorId)
+        .in('status', ['PENDING', 'APPROVED'])
+        .is('payoutBatchId', null);
+      earnings = data || [];
+    }
 
     if (earnings.length === 0) {
       throw new BadRequestError('No eligible unbatched earnings found for this operator');
@@ -312,29 +364,93 @@ export class AdpCompensationService {
     const batchReference = `BATCH-ADP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const clientReference = `PAY-ADP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-    const batch = await prisma.adpPayoutBatch.create({
-      data: {
-        batchReference,
-        clientReference,
-        adpOperatorId: params.operatorId,
-        totalAmountCents: BigInt(totalAmountCents),
-        earningsCount: earnings.length,
-        status: 'PENDING',
-        channel: params.channel || 'TRANSACTPAY',
-        processedBy: params.officerUserId,
-      },
-    });
+    let batch: any = null;
+    if (!useSupabase) {
+      try {
+        batch = await prisma.adpPayoutBatch.create({
+          data: {
+            batchReference,
+            clientReference,
+            adpOperatorId: params.operatorId,
+            totalAmountCents: BigInt(totalAmountCents),
+            earningsCount: earnings.length,
+            status: 'PENDING',
+            channel: params.channel || 'TRANSACTPAY',
+            processedBy: params.officerUserId,
+          },
+        });
 
-    // Lock earnings to this batch
-    await prisma.adpEarning.updateMany({
-      where: { id: { in: earnings.map((e) => e.id) } },
-      data: {
-        payoutBatchId: batch.id,
-        status: 'APPROVED',
-      },
-    });
+        await prisma.adpEarning.updateMany({
+          where: { id: { in: earnings.map((e) => e.id) } },
+          data: {
+            payoutBatchId: batch.id,
+            status: 'APPROVED',
+          },
+        });
+      } catch {
+        useSupabase = true;
+      }
+    }
+
+    if (useSupabase && supabaseAdmin) {
+      const { data: createdBatch, error: batchErr } = await supabaseAdmin
+        .from('AdpPayoutBatch')
+        .insert([
+          {
+            batchReference,
+            clientReference,
+            adpOperatorId: params.operatorId,
+            totalAmountCents,
+            earningsCount: earnings.length,
+            status: 'PENDING',
+            channel: params.channel || 'TRANSACTPAY',
+            processedBy: params.officerUserId,
+          },
+        ])
+        .select()
+        .single();
+
+      if (batchErr || !createdBatch) {
+        throw new Error(batchErr?.message || 'Failed to create payout batch');
+      }
+      batch = createdBatch;
+
+      await supabaseAdmin
+        .from('AdpEarning')
+        .update({
+          payoutBatchId: batch.id,
+          status: 'APPROVED',
+        })
+        .in('id', earnings.map((e) => e.id));
+    }
 
     return batch;
+  }
+
+  /**
+   * Lists payout batches for Finance monitoring and requery verification.
+   */
+  async listPayoutBatches() {
+    try {
+      const batches = await prisma.adpPayoutBatch.findMany({
+        include: {
+          adpOperator: {
+            include: { coverageZone: true },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      return batches;
+    } catch {
+      if (!supabaseAdmin) return [];
+      const { data } = await supabaseAdmin
+        .from('AdpPayoutBatch')
+        .select('*, adpOperator:AdpOperator(*, coverageZone:CoverageZone(*))')
+        .order('createdAt', { ascending: false })
+        .limit(50);
+      return data || [];
+    }
   }
 
   /**
@@ -342,10 +458,24 @@ export class AdpCompensationService {
    * Core rule: Response '00' queues the payout; it is verified before marking PAID.
    */
   async executePayoutBatch(batchId: string, _officerUserId: string) {
-    const batch = await prisma.adpPayoutBatch.findUnique({
-      where: { id: batchId },
-      include: { adpOperator: true },
-    });
+    let batch: any = null;
+    let useSupabase = false;
+    try {
+      batch = await prisma.adpPayoutBatch.findUnique({
+        where: { id: batchId },
+        include: { adpOperator: true },
+      });
+    } catch {
+      useSupabase = true;
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpPayoutBatch')
+          .select('*, adpOperator:AdpOperator(*)')
+          .eq('id', batchId)
+          .maybeSingle();
+        batch = data;
+      }
+    }
 
     if (!batch) throw new NotFoundError('Payout batch not found');
     if (batch.status === 'SUCCESSFUL') {
@@ -355,24 +485,47 @@ export class AdpCompensationService {
     const operator = batch.adpOperator;
     const amountNaira = Number(batch.totalAmountCents) / 100;
 
-    if (batch.channel === 'MANUAL') {
-      // Manual bank transfer recorded by Finance
-      await prisma.adpPayoutBatch.update({
-        where: { id: batchId },
-        data: {
-          status: 'SUCCESSFUL',
-          paidAt: new Date(),
-        },
-      });
+    const updateBatchAndEarnings = async (batchData: any, earningStatus?: string) => {
+      if (!useSupabase) {
+        try {
+          await prisma.adpPayoutBatch.update({
+            where: { id: batchId },
+            data: batchData,
+          });
+          if (earningStatus) {
+            await prisma.adpEarning.updateMany({
+              where: { payoutBatchId: batchId },
+              data: { status: earningStatus },
+            });
+          }
+          return;
+        } catch {
+          useSupabase = true;
+        }
+      }
+      if (useSupabase && supabaseAdmin) {
+        const cleanData = { ...batchData };
+        if (cleanData.paidAt instanceof Date) cleanData.paidAt = cleanData.paidAt.toISOString();
+        await supabaseAdmin.from('AdpPayoutBatch').update(cleanData).eq('id', batchId);
+        if (earningStatus) {
+          await supabaseAdmin
+            .from('AdpEarning')
+            .update({ status: earningStatus })
+            .eq('payoutBatchId', batchId);
+        }
+      }
+    };
 
-      await prisma.adpEarning.updateMany({
-        where: { payoutBatchId: batchId },
-        data: { status: 'PAID' },
-      });
+    if (batch.channel === 'MANUAL') {
+      await updateBatchAndEarnings(
+        { status: 'SUCCESSFUL', paidAt: new Date() },
+        'PAID'
+      );
 
       return {
         status: 'success',
         message: 'Manual payout confirmed successfully',
+        batchStatus: 'SUCCESSFUL',
       };
     }
 
@@ -389,44 +542,155 @@ export class AdpCompensationService {
         accountName: operator.accountName,
       });
 
-      // Update payment reference
       const ref = tpRes.providerReference || tpRes.batchReference || tpRes.clientReference;
-      await prisma.adpPayoutBatch.update({
-        where: { id: batchId },
-        data: {
-          paymentReference: ref,
-          status: tpRes.status === 'SUCCESSFUL' ? 'SUCCESSFUL' : 'PENDING',
-          paidAt: tpRes.status === 'SUCCESSFUL' ? new Date() : null,
-        },
-      });
+      const isInstantSuccess = tpRes.status === 'SUCCESSFUL';
 
-      if (tpRes.status === 'SUCCESSFUL') {
-        await prisma.adpEarning.updateMany({
-          where: { payoutBatchId: batchId },
-          data: { status: 'PAID' },
-        });
-      }
+      await updateBatchAndEarnings(
+        {
+          paymentReference: ref,
+          status: isInstantSuccess ? 'SUCCESSFUL' : 'PENDING',
+          paidAt: isInstantSuccess ? new Date() : null,
+        },
+        isInstantSuccess ? 'PAID' : undefined
+      );
 
       return {
         status: 'success',
-        message: `Payout initiated with TransactPay (Ref: ${ref})`,
-        batchStatus: tpRes.status,
+        message: isInstantSuccess
+          ? `Payout completed via TransactPay (Ref: ${ref})`
+          : `Payout queued with TransactPay (Ref: ${ref}). Run Verify Requery to confirm settlement.`,
+        batchStatus: isInstantSuccess ? 'SUCCESSFUL' : 'PENDING',
       };
     } catch (err: any) {
       logger.error('[AdpCompensationService] TransactPay payout error:', err);
-      // If initiation fails, release earnings back to APPROVED for retry
-      await prisma.adpPayoutBatch.update({
-        where: { id: batchId },
-        data: { status: 'FAILED' },
-      });
+      await updateBatchAndEarnings({ status: 'FAILED' }, 'APPROVED');
 
-      await prisma.adpEarning.updateMany({
-        where: { payoutBatchId: batchId },
-        data: { status: 'APPROVED' },
-      });
+      // Also unlock payoutBatchId on failed earnings so they can be retried
+      if (!useSupabase) {
+        try {
+          await prisma.adpEarning.updateMany({
+            where: { payoutBatchId: batchId },
+            data: { payoutBatchId: null },
+          });
+        } catch {}
+      } else if (supabaseAdmin) {
+        await supabaseAdmin
+          .from('AdpEarning')
+          .update({ payoutBatchId: null })
+          .eq('payoutBatchId', batchId);
+      }
 
       throw new BadRequestError(`TransactPay payout failed: ${err.message || 'Payment provider error'}`);
     }
+  }
+
+  /**
+   * Verifies a pending TransactPay payout batch via live requery API before marking PAID.
+   */
+  async verifyPayoutBatch(batchId: string) {
+    let batch: any = null;
+    let useSupabase = false;
+    try {
+      batch = await prisma.adpPayoutBatch.findUnique({
+        where: { id: batchId },
+      });
+    } catch {
+      useSupabase = true;
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpPayoutBatch')
+          .select('*')
+          .eq('id', batchId)
+          .maybeSingle();
+        batch = data;
+      }
+    }
+
+    if (!batch) throw new NotFoundError('Payout batch not found');
+    if (batch.status === 'SUCCESSFUL') {
+      return { status: 'success', message: 'Batch is already verified and marked PAID', batchStatus: 'SUCCESSFUL' };
+    }
+    if (!batch.clientReference) {
+      throw new BadRequestError('Batch lacks clientReference required for TransactPay requery');
+    }
+
+    const requeryRes = await transactPayService.requeryPayout(batch.clientReference);
+    const now = new Date();
+
+    const applyResult = async (batchStatus: string, earningStatus?: string, clearBatchId = false) => {
+      if (!useSupabase) {
+        try {
+          await prisma.adpPayoutBatch.update({
+            where: { id: batchId },
+            data: {
+              status: batchStatus,
+              paidAt: batchStatus === 'SUCCESSFUL' ? now : null,
+              paymentReference: requeryRes.providerReference || batch.paymentReference,
+            },
+          });
+          if (earningStatus) {
+            await prisma.adpEarning.updateMany({
+              where: { payoutBatchId: batchId },
+              data: {
+                status: earningStatus,
+                ...(clearBatchId ? { payoutBatchId: null } : {}),
+              },
+            });
+          }
+          return;
+        } catch {
+          useSupabase = true;
+        }
+      }
+
+      if (useSupabase && supabaseAdmin) {
+        await supabaseAdmin
+          .from('AdpPayoutBatch')
+          .update({
+            status: batchStatus,
+            paidAt: batchStatus === 'SUCCESSFUL' ? now.toISOString() : null,
+            paymentReference: requeryRes.providerReference || batch.paymentReference,
+          })
+          .eq('id', batchId);
+
+        if (earningStatus) {
+          await supabaseAdmin
+            .from('AdpEarning')
+            .update({
+              status: earningStatus,
+              ...(clearBatchId ? { payoutBatchId: null } : {}),
+            })
+            .eq('payoutBatchId', batchId);
+        }
+      }
+    };
+
+    if (requeryRes.status === 'SUCCESSFUL') {
+      await applyResult('SUCCESSFUL', 'PAID');
+      return {
+        status: 'success',
+        message: 'TransactPay settlement confirmed! Earnings marked PAID.',
+        batchStatus: 'SUCCESSFUL',
+        requery: requeryRes,
+      };
+    }
+
+    if (requeryRes.status === 'FAILED' || requeryRes.status === 'REVERSED') {
+      await applyResult('FAILED', 'APPROVED', true);
+      return {
+        status: 'error',
+        message: `TransactPay reported payout ${requeryRes.status}: ${requeryRes.responseMessage}. Earnings unlocked for retry.`,
+        batchStatus: 'FAILED',
+        requery: requeryRes,
+      };
+    }
+
+    return {
+      status: 'pending',
+      message: `Payout is still processing at TransactPay (${requeryRes.responseMessage || 'PENDING'}). Please requery again shortly.`,
+      batchStatus: 'PENDING',
+      requery: requeryRes,
+    };
   }
 }
 

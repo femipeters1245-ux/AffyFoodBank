@@ -1,50 +1,99 @@
 // frontend/src/pages/AdpApplicationStatusPage.tsx
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { adpApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
-interface AdpAppRecord {
+interface AdpStatusApplication {
   id: string;
   applicationReference: string;
   fullName: string;
   matricNumber: string;
   hostelName: string;
   hostelAddress: string;
-  accountNumberMasked: string;
-  bankName: string;
+  coverageZoneId: string;
+  zoneName: string;
   status: string;
-  studentVerificationStatus: string;
-  hostelVerificationStatus: string;
-  paymentVerificationStatus: string;
-  nameEnquiryVerifiedName?: string;
-  rejectionReason?: string;
-  coverageZone?: {
-    name: string;
-  };
+  isActive: boolean;
+  rejectionReason?: string | null;
+  suspensionReason?: string | null;
+  reopenedForCorrection?: boolean;
   createdAt: string;
+  updatedAt?: string;
+}
+
+interface AdpMyStatusResponse {
+  state: 'NO_APPLICATION' | 'PENDING' | 'APPROVED_ACTIVE' | 'REJECTED' | 'BLOCKED';
+  application: AdpStatusApplication | null;
+  canApply: boolean;
+  canResubmit: boolean;
+  canAccessDashboard: boolean;
 }
 
 export const AdpApplicationStatusPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
-  const [applications, setApplications] = useState<AdpAppRecord[]>([]);
+  const navigate = useNavigate();
+  const [statusData, setStatusData] = useState<AdpMyStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function fetchApps() {
+  const fetchStatus = useCallback(
+    async (showSpinner = false) => {
       if (!isAuthenticated) return;
       try {
-        setLoading(true);
-        const data = await adpApi.getMyApplications();
-        setApplications(data || []);
-      } catch (err) {
-        console.error('Failed to load applications:', err);
+        if (showSpinner) setLoading(true);
+        setError(null);
+        const data: AdpMyStatusResponse = await adpApi.getMyStatus();
+
+        if (data?.state === 'APPROVED_ACTIVE') {
+          navigate('/adp/dashboard', { replace: true });
+          return;
+        }
+        if (data?.state === 'NO_APPLICATION') {
+          navigate('/adp/apply', { replace: true });
+          return;
+        }
+
+        setStatusData(data);
+      } catch (err: any) {
+        console.error('Failed to load ADP status:', err);
+        setError(err?.response?.data?.message || err?.message || 'Could not verify application status.');
       } finally {
-        setLoading(false);
+        if (showSpinner) setLoading(false);
       }
-    }
-    fetchApps();
-  }, [isAuthenticated]);
+    },
+    [isAuthenticated, navigate]
+  );
+
+  useEffect(() => {
+    fetchStatus(true);
+  }, [fetchStatus]);
+
+  // Phase 4: Automatic approval detection (20s poll while visible + refetch on focus/visibility)
+  useEffect(() => {
+    if (!isAuthenticated || statusData?.state !== 'PENDING') return;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchStatus(false);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchStatus(false);
+      }
+    }, 20000);
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [isAuthenticated, statusData?.state, fetchStatus]);
 
   if (!isAuthenticated) {
     return (
@@ -56,7 +105,7 @@ export const AdpApplicationStatusPage: React.FC = () => {
           </p>
           <Link
             to="/login"
-            className="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-medium rounded-xl transition"
+            className="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-medium rounded-xl transition inline-block"
           >
             Sign In
           </Link>
@@ -65,189 +114,198 @@ export const AdpApplicationStatusPage: React.FC = () => {
     );
   }
 
-  const renderStatusBadge = (status: string) => {
-    switch (status) {
-      case 'APPROVED':
-        return (
-          <span className="px-3 py-1 bg-emerald-100 text-emerald-800 rounded-full text-xs font-bold uppercase tracking-wider">
-            ✓ Approved & Active
-          </span>
-        );
-      case 'PENDING_REVIEW':
-      case 'PENDING':
-        return (
-          <span className="px-3 py-1 bg-amber-100 text-amber-800 rounded-full text-xs font-bold uppercase tracking-wider">
-            ⏳ Pending Review
-          </span>
-        );
-      case 'UNDER_VERIFICATION':
-        return (
-          <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-xs font-bold uppercase tracking-wider">
-            🔍 Under Verification
-          </span>
-        );
-      case 'REJECTED':
-        return (
-          <span className="px-3 py-1 bg-rose-100 text-rose-800 rounded-full text-xs font-bold uppercase tracking-wider">
-            ✕ Rejected
-          </span>
-        );
-      case 'MANUAL_REVIEW':
-        return (
-          <span className="px-3 py-1 bg-purple-100 text-purple-800 rounded-full text-xs font-bold uppercase tracking-wider">
-            ⚙️ Manual Review
-          </span>
-        );
-      default:
-        return (
-          <span className="px-3 py-1 bg-slate-100 text-slate-700 rounded-full text-xs font-bold uppercase tracking-wider">
-            {status}
-          </span>
-        );
-    }
-  };
-
-  return (
-    <div className="max-w-4xl mx-auto py-8 px-4 sm:px-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-        <div>
-          <h1 className="text-3xl font-black text-slate-900 tracking-tight">
-            Delivery Port Applications
-          </h1>
-          <p className="text-slate-600 mt-1 text-sm">
-            Track your UNILESA student delivery partner status and verification tracks.
-          </p>
-        </div>
-        <div>
-          <Link
-            to="/adp/apply"
-            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-medium text-sm rounded-xl transition shadow-sm inline-flex items-center gap-1.5"
-          >
-            <span>+</span> Apply as New Port
-          </Link>
+  if (loading) {
+    return (
+      <div className="max-w-2xl mx-auto py-16 px-4 text-center">
+        <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-sm flex flex-col items-center space-y-4">
+          <div className="w-10 h-10 border-4 border-brand-200 border-t-brand-600 rounded-full animate-spin" />
+          <p className="text-sm font-medium text-slate-600">Loading your Delivery Port application status...</p>
         </div>
       </div>
+    );
+  }
 
-      {loading ? (
-        <div className="space-y-4">
-          {[1, 2].map((i) => (
-            <div key={i} className="h-44 bg-white rounded-3xl p-6 border border-slate-200 animate-pulse" />
-          ))}
-        </div>
-      ) : applications.length === 0 ? (
-        <div className="bg-white rounded-3xl p-10 text-center border border-slate-200 shadow-sm">
-          <div className="w-16 h-16 bg-brand-50 text-brand-600 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl font-bold">
-            📍
-          </div>
-          <h3 className="text-xl font-bold text-slate-800 mb-2">No Applications Found</h3>
-          <p className="text-slate-600 text-sm max-w-md mx-auto mb-6">
-            You haven&apos;t submitted an Affy Delivery Port application yet. Join the student delivery network to earn steady income per delivered food collection.
-          </p>
-          <Link
-            to="/adp/apply"
-            className="px-6 py-3 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl transition shadow-sm inline-block"
+  if (error && !statusData) {
+    return (
+      <div className="max-w-xl mx-auto py-12 px-4 text-center">
+        <div className="bg-white rounded-3xl p-8 border border-rose-200 shadow-sm space-y-4">
+          <p className="text-sm font-medium text-rose-700">{error}</p>
+          <button
+            type="button"
+            onClick={() => fetchStatus(true)}
+            className="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-xl transition"
           >
-            Apply Now
-          </Link>
+            Try Again
+          </button>
         </div>
-      ) : (
-        <div className="space-y-6">
-          {applications.map((app) => (
-            <div
-              key={app.id}
-              className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 transition hover:border-slate-300"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-6 border-b border-slate-100">
-                <div>
-                  <span className="text-xs font-mono font-bold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg">
-                    {app.applicationReference}
-                  </span>
-                  <h3 className="text-xl font-bold text-slate-800 mt-2">
-                    {app.hostelName} ({app.coverageZone?.name || 'Coverage Zone'})
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Submitted on {new Date(app.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                  </p>
-                </div>
-                <div>{renderStatusBadge(app.status)}</div>
+      </div>
+    );
+  }
+
+  const app = statusData?.application;
+  const state = statusData?.state;
+
+  if (!app || !state) {
+    return null;
+  }
+
+  const submittedDate = new Date(app.createdAt).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  return (
+    <div className="max-w-2xl mx-auto py-8 px-4 sm:px-6">
+      <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-slate-200 space-y-6">
+        {/* PENDING STATE */}
+        {state === 'PENDING' && (
+          <>
+            <div className="text-center space-y-3 pb-6 border-b border-slate-100">
+              <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
+                ✓
               </div>
+              <span className="inline-block px-3.5 py-1 bg-amber-100 text-amber-800 rounded-full text-xs font-bold uppercase tracking-wider">
+                ⏳ Pending
+              </span>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                APPLICATION SUCCESSFULLY SUBMITTED
+              </h1>
+              <p className="text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
+                Thank you for registering your hostel as an Affy&apos;s Delivery Port. Your application has been received and is awaiting administrative review.
+              </p>
+            </div>
 
-              {/* Three Verification Tracks */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 my-6">
-                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      🎓 Student Track
-                    </span>
-                    {app.studentVerificationStatus === 'APPROVED' ? (
-                      <span className="text-emerald-600 font-bold text-sm">✓</span>
-                    ) : (
-                      <span className="text-amber-600 font-bold text-sm">⏳</span>
-                    )}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-800 block">
-                    Matric: {app.matricNumber}
-                  </span>
-                  <span className="text-xs text-slate-500 block mt-0.5">
-                    Status: {app.studentVerificationStatus}
-                  </span>
-                </div>
-
-                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      🏠 Hostel Track
-                    </span>
-                    {app.hostelVerificationStatus === 'APPROVED' ? (
-                      <span className="text-emerald-600 font-bold text-sm">✓</span>
-                    ) : (
-                      <span className="text-amber-600 font-bold text-sm">⏳</span>
-                    )}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-800 block truncate">
-                    {app.hostelAddress}
-                  </span>
-                  <span className="text-xs text-slate-500 block mt-0.5">
-                    Status: {app.hostelVerificationStatus}
-                  </span>
-                </div>
-
-                <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      💳 Payment Track
-                    </span>
-                    {app.paymentVerificationStatus === 'APPROVED' ? (
-                      <span className="text-emerald-600 font-bold text-sm">✓</span>
-                    ) : app.paymentVerificationStatus === 'MANUAL_REVIEW' ? (
-                      <span className="text-purple-600 font-bold text-sm">⚙️</span>
-                    ) : (
-                      <span className="text-amber-600 font-bold text-sm">⏳</span>
-                    )}
-                  </div>
-                  <span className="text-xs font-semibold text-slate-800 block">
-                    {app.bankName} ({app.accountNumberMasked})
-                  </span>
-                  <span className="text-xs text-slate-500 block mt-0.5">
-                    Status: {app.paymentVerificationStatus}
-                  </span>
-                </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <span className="text-slate-400 block text-[10px] font-bold uppercase">Application Reference</span>
+                <span className="font-mono font-bold text-brand-700 text-sm">{app.applicationReference}</span>
               </div>
-
-              {app.rejectionReason && (
-                <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-800 text-xs mb-4">
-                  <strong>Rejection Note:</strong> {app.rejectionReason}
-                </div>
-              )}
-
-              <div className="text-xs text-slate-500 flex items-center justify-between pt-4 border-t border-slate-100">
-                <span>All 3 tracks must be approved by logistics & finance before activation.</span>
-                <span className="text-brand-600 font-medium">Review time: 24–48 hrs</span>
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <span className="text-slate-400 block text-[10px] font-bold uppercase">Current Status</span>
+                <span className="font-bold text-amber-700">Pending Review</span>
+              </div>
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <span className="text-slate-400 block text-[10px] font-bold uppercase">Applicant Name</span>
+                <span className="font-semibold text-slate-800">{app.fullName}</span>
+              </div>
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <span className="text-slate-400 block text-[10px] font-bold uppercase">Registered Hostel</span>
+                <span className="font-semibold text-slate-800">{app.hostelName}</span>
+              </div>
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <span className="text-slate-400 block text-[10px] font-bold uppercase">Selected ADP Zone</span>
+                <span className="font-semibold text-slate-800">{app.zoneName}</span>
+              </div>
+              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
+                <span className="text-slate-400 block text-[10px] font-bold uppercase">Date Submitted</span>
+                <span className="font-semibold text-slate-800">{submittedDate}</span>
               </div>
             </div>
-          ))}
-        </div>
-      )}
+
+            <div className="p-4 bg-brand-50/70 border border-brand-100 rounded-2xl text-xs text-brand-900 flex items-center justify-between gap-3">
+              <span>This page checks automatically for approval and will open your dashboard as soon as an admin approves your port.</span>
+              <Link
+                to="/"
+                className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl border border-slate-200 transition whitespace-nowrap"
+              >
+                Marketplace
+              </Link>
+            </div>
+          </>
+        )}
+
+        {/* REJECTED STATE */}
+        {state === 'REJECTED' && (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b border-slate-100">
+              <div>
+                <span className="text-xs font-mono font-bold text-brand-700 bg-brand-50 px-2.5 py-1 rounded-lg">
+                  {app.applicationReference}
+                </span>
+                <h1 className="text-xl font-black text-slate-900 mt-2">{app.hostelName}</h1>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {app.zoneName} • Submitted {submittedDate}
+                </p>
+              </div>
+              <span className="px-3.5 py-1 bg-rose-100 text-rose-800 rounded-full text-xs font-bold uppercase tracking-wider w-max">
+                ✕ Rejected
+              </span>
+            </div>
+
+            <div className="p-5 bg-rose-50 border border-rose-200 rounded-2xl text-rose-950 space-y-2">
+              <div className="font-bold text-base">Application Not Approved</div>
+              <p className="text-xs text-rose-800 leading-relaxed">
+                <strong>Administrator Remarks:</strong>{' '}
+                {app.rejectionReason || 'Your application details could not be verified by the admin team.'}
+              </p>
+              {statusData?.canResubmit ? (
+                <div className="pt-3">
+                  <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3 mb-3">
+                    An administrator has reopened your application for one correction.
+                  </p>
+                  <Link
+                    to="/adp/apply"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-bold text-sm rounded-xl shadow-sm transition"
+                  >
+                    <span>Edit &amp; Resubmit Application</span>
+                    <span>→</span>
+                  </Link>
+                </div>
+              ) : (
+                <p className="text-xs text-rose-700 pt-1">
+                  Resubmission is locked unless an administrator reopens your application. Please contact{' '}
+                  <a href="mailto:support@affyfoodbank.ng" className="underline font-semibold">
+                    support@affyfoodbank.ng
+                  </a>{' '}
+                  if you need assistance.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* BLOCKED / SUSPENDED STATE */}
+        {state === 'BLOCKED' && (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b border-slate-100">
+              <div>
+                <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
+                  {app.applicationReference}
+                </span>
+                <h1 className="text-xl font-black text-slate-900 mt-2">{app.hostelName}</h1>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {app.zoneName} • Submitted {submittedDate}
+                </p>
+              </div>
+              <span className="px-3.5 py-1 bg-slate-200 text-slate-800 rounded-full text-xs font-bold uppercase tracking-wider w-max">
+                ⛔ {app.status === 'SUSPENDED' ? 'Suspended' : 'Blocked'}
+              </span>
+            </div>
+
+            <div className="p-5 bg-slate-100 border border-slate-300 rounded-2xl text-slate-800 space-y-2">
+              <div className="font-bold text-base text-slate-900">
+                Delivery Port Account {app.status === 'SUSPENDED' ? 'Suspended' : 'Blocked'}
+              </div>
+              <p className="text-xs text-slate-700 leading-relaxed">
+                This delivery port account is currently disabled and cannot access the operator dashboard or receive orders. Your historical records remain preserved.
+              </p>
+              {(app.suspensionReason || app.rejectionReason) && (
+                <p className="text-xs text-slate-700">
+                  <strong>Reason:</strong> {app.suspensionReason || app.rejectionReason}
+                </p>
+              )}
+              <p className="text-xs text-slate-600 pt-1">
+                Contact{' '}
+                <a href="mailto:support@affyfoodbank.ng" className="text-brand-600 font-semibold underline">
+                  support@affyfoodbank.ng
+                </a>{' '}
+                for account review.
+              </p>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 };

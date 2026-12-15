@@ -174,49 +174,58 @@ export const coverageZoneService = {
       zones = await this.seedCoverageZones();
     }
 
-    // Calculate live operator statistics per zone
+    // Fetch all operators in a single query instead of N+1 per-zone queries
+    let allOperators: any[] = [];
+    try {
+      allOperators = await prisma.adpOperator.findMany({
+        select: {
+          id: true,
+          coverageZoneId: true,
+          status: true,
+          isActive: true,
+          studentVerificationStatus: true,
+          hostelVerificationStatus: true,
+          paymentVerificationStatus: true,
+        },
+      });
+    } catch {
+      if (isSupabaseAdminConfigured && supabaseAdmin) {
+        try {
+          const { data } = await supabaseAdmin
+            .from('AdpOperator')
+            .select('id, coverageZoneId, status, isActive, studentVerificationStatus, hostelVerificationStatus, paymentVerificationStatus');
+          if (data) allOperators = data;
+        } catch {}
+      }
+    }
+
+    // Group operators by coverageZoneId
+    const operatorsByZone = new Map<string, any[]>();
+    for (const op of allOperators) {
+      if (!op.coverageZoneId) continue;
+      const list = operatorsByZone.get(op.coverageZoneId) || [];
+      list.push(op);
+      operatorsByZone.set(op.coverageZoneId, list);
+    }
+
     const result: ZoneCoverageStats[] = [];
 
     for (const zone of zones) {
-      let operators: any[] = [];
-      try {
-        operators = await prisma.adpOperator.findMany({
-          where: { coverageZoneId: zone.id },
-          select: {
-            id: true,
-            status: true,
-            isActive: true,
-            studentVerificationStatus: true,
-            hostelVerificationStatus: true,
-            paymentVerificationStatus: true,
-          },
-        });
-      } catch {
-        if (isSupabaseAdminConfigured && supabaseAdmin) {
-          try {
-            const { data } = await supabaseAdmin
-              .from('AdpOperator')
-              .select('id, status, isActive, studentVerificationStatus, hostelVerificationStatus, paymentVerificationStatus')
-              .eq('coverageZoneId', zone.id);
-            if (data) operators = data;
-          } catch {}
-        }
-      }
+      const operators = operatorsByZone.get(zone.id) || [];
 
       const totalApplications = operators.length;
-      const pendingApplications = operators.filter(o => o.status === 'PENDING_REVIEW' || o.status === 'UNDER_VERIFICATION').length;
-      const verifiedAdps = operators.filter(
-        o => o.studentVerificationStatus === 'APPROVED' &&
-             o.hostelVerificationStatus === 'APPROVED' &&
-             o.paymentVerificationStatus === 'APPROVED'
+      const pendingApplications = operators.filter(
+        (o) =>
+          o.status === 'PENDING' ||
+          o.status === 'PENDING_REVIEW' ||
+          o.status === 'UNDER_VERIFICATION' ||
+          o.status === 'INFO_REQUESTED'
       ).length;
-      const activeAdps = operators.filter(
-        o => o.isActive && o.status === 'APPROVED' &&
-             o.studentVerificationStatus === 'APPROVED' &&
-             o.hostelVerificationStatus === 'APPROVED' &&
-             o.paymentVerificationStatus === 'APPROVED'
+      const verifiedAdps = operators.filter((o) => o.status === 'APPROVED').length;
+      const activeAdps = operators.filter((o) => o.isActive && o.status === 'APPROVED').length;
+      const suspendedBlockedAdps = operators.filter(
+        (o) => o.status === 'SUSPENDED' || o.status === 'BLOCKED'
       ).length;
-      const suspendedBlockedAdps = operators.filter(o => o.status === 'SUSPENDED' || o.status === 'BLOCKED').length;
 
       const target = zone.targetAdpCount || 2;
       const neededToTarget = Math.max(0, target - activeAdps);

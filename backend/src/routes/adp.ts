@@ -103,6 +103,34 @@ adpRouter.post('/apply', authenticate, async (req: Request, res: Response, next:
       message: 'ADP application submitted successfully and is pending verification',
       data: applicationResult,
     });
+  } catch (err: any) {
+    if (err?.existingApplication) {
+      return res.status(409).json({
+        status: 'existing',
+        message: err.message || 'You already have an ADP application on file.',
+        data: err.existingApplication,
+      });
+    }
+    next(err);
+  }
+});
+
+/**
+ * GET /api/v1/adp/my-status
+ * Single source of truth for the Delivery Port page: returns routing state and safe status info.
+ */
+adpRouter.get('/my-status', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user?.sub;
+    if (!userId) {
+      throw new UnauthorizedError('Authentication required');
+    }
+
+    const statusData = await adpOperatorService.getMyAdpStatus(userId);
+    return res.json({
+      status: 'success',
+      data: statusData,
+    });
   } catch (err) {
     next(err);
   }

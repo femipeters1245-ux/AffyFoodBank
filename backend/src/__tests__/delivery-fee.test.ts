@@ -182,15 +182,16 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
       expect(result.deliveryFeeCents).toBe(150000); // Default fallback
     });
 
-    it('Tamper test: should reject checkout request with tampered underpaid total', async () => {
+    it('Tamper test: ignores client-supplied prices and rejects unknown products', async () => {
       // 1. Verify retired wallet checkout returns HTTP 410 Gone
       const walletRes = await request(app)
         .post('/api/v1/orders/wallet-checkout')
         .send({ totalAmountCents: 50000 });
       expect(walletRes.status).toBe(410);
 
-      // 2. Verify active commercial TransactPay checkout rejects underpayment with 400
-      // Items totaling ₦15,000 + ₦1,500 delivery = ₦16,500, but client passes amountNaira: 500
+      // 2. The server now resolves every line from the catalogue and ignores
+      // client-supplied priceCents. An unknown product must fail closed before
+      // any payment is initiated, so a tampered client price can never set the total.
       const res = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
         .send({
@@ -198,13 +199,13 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
           amountNaira: 500,
           location: 'Ilesa Central (Roundabout, Isokun, Imo)',
           items: [
-            { productId: 'test-p1', name: 'Rice', quantity: 1, priceCents: 1500000 },
+            { productId: 'test-p1', name: 'Rice', quantity: 1, priceCents: 1 },
           ],
         });
 
       expect(res.status).toBe(400);
       const errMsg = res.body.error || res.body.message;
-      expect(errMsg).toMatch(/Payment amount mismatch/);
+      expect(errMsg).toMatch(/not found/i);
     });
 
     it('Milestone 2: should support within-zone (₦700) and outside-zone (₦800) fees with pricing versioning', async () => {
@@ -303,19 +304,19 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
       expect(outsideNoAddress.status).toBe(400);
       expect(outsideNoAddress.body.message || outsideNoAddress.body.error).toMatch(/valid delivery address is required/);
 
-      // 4. Accepts valid OUTSIDE_ZONE order with ₦800 delivery fee applied
+      // 4. A well-formed OUTSIDE_ZONE request still fails closed when the product
+      // is not in the catalogue, because the server never trusts client prices.
       const validOutside = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
         .send({
           email: 'customer@affyfoodbank.ng',
           deliveryCategory: 'OUTSIDE_ZONE',
           address: 'Plot 4, Ring Road, Osogbo, Osun State',
-          amountNaira: 1800, // ₦1,000 items + ₦800 outside-zone delivery
+          amountNaira: 1800,
           items: [{ productId: 'p1', name: 'Beans', quantity: 1, priceCents: 100000 }],
         });
-      expect(validOutside.status).toBe(200);
-      expect(validOutside.body.deliveryCategory).toBe('OUTSIDE_ZONE');
-      expect(validOutside.body.deliveryFeeCents).toBe(80000); // ₦800
+      expect(validOutside.status).toBe(400);
+      expect(validOutside.body.message || validOutside.body.error).toMatch(/not found/i);
 
       // 5. Rejects WITHIN_ZONE with invalid or non-existent adpOperatorId
       const invalidOp = await request(app)

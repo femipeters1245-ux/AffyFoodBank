@@ -55,48 +55,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
     } | null;
   } | null>(null);
 
-  // Dynamic delivery fee settings (set by staff & admin in portal)
-  const [deliveryConfig, setDeliveryConfig] = useState<any>(() => {
+  // Authoritative delivery fee settings (two-category model only).
+  // Legacy regional/express fields are intentionally not read or displayed.
+  const [deliveryConfig, setDeliveryConfig] = useState<{
+    withinZoneFeeCents: number;
+    outsideZoneFeeCents: number;
+  }>(() => {
     try {
       const saved = localStorage.getItem('affy_delivery_fee_config');
-      return saved
-        ? JSON.parse(saved)
-        : {
-            standardFeeCents: 150000,
-            freeDeliveryThresholdCents: 5000000,
-            expressFeeCents: 250000,
-            stateFees: {
-              'Ilesa Central (Roundabout, Isokun, Imo)': 120000,
-              'Ilesa West (Breweries, Omi Aladiye, Ereja)': 150000,
-              'Ilesa East (Grammar School, Bolorunduro, Irojo)': 150000,
-              'Ijebu-Jesa / Oriade': 200000,
-              'Ipetu-Ijesha': 250000,
-              'Ibokun / Obokun': 220000,
-              'Osogbo (State Capital)': 300000,
-              'Ile-Ife (Campus & Town)': 300000,
-              'Other Osun State Locations': 350000,
-              Default: 150000,
-            },
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (
+          typeof parsed?.withinZoneFeeCents === 'number' &&
+          typeof parsed?.outsideZoneFeeCents === 'number'
+        ) {
+          return {
+            withinZoneFeeCents: parsed.withinZoneFeeCents,
+            outsideZoneFeeCents: parsed.outsideZoneFeeCents,
           };
+        }
+      }
     } catch {
-      return {
-        standardFeeCents: 150000,
-        freeDeliveryThresholdCents: 5000000,
-        expressFeeCents: 250000,
-        stateFees: {
-          'Ilesa Central (Roundabout, Isokun, Imo)': 120000,
-          'Ilesa West (Breweries, Omi Aladiye, Ereja)': 150000,
-          'Ilesa East (Grammar School, Bolorunduro, Irojo)': 150000,
-          'Ijebu-Jesa / Oriade': 200000,
-          'Ipetu-Ijesha': 250000,
-          'Ibokun / Obokun': 220000,
-          'Osogbo (State Capital)': 300000,
-          'Ile-Ife (Campus & Town)': 300000,
-          'Other Osun State Locations': 350000,
-          Default: 150000,
-        },
-      };
+      // Ignore malformed cache and fall through to defaults
     }
+    return { withinZoneFeeCents: 70000, outsideZoneFeeCents: 80000 };
   });
 
   React.useEffect(() => {
@@ -104,9 +86,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
       deliveryApi
         .getDeliveryFee()
         .then((cfg) => {
-          if (cfg && typeof cfg.standardFeeCents === 'number') {
-            setDeliveryConfig(cfg);
-            localStorage.setItem('affy_delivery_fee_config', JSON.stringify(cfg));
+          if (
+            cfg &&
+            typeof cfg.withinZoneFeeCents === 'number' &&
+            typeof cfg.outsideZoneFeeCents === 'number'
+          ) {
+            const authoritative = {
+              withinZoneFeeCents: cfg.withinZoneFeeCents,
+              outsideZoneFeeCents: cfg.outsideZoneFeeCents,
+            };
+            setDeliveryConfig(authoritative);
+            localStorage.setItem('affy_delivery_fee_config', JSON.stringify(authoritative));
           }
         })
         .catch(() => {});
@@ -315,7 +305,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
     const selectedZone = coverageZones.find((z) => z.id === selectedZoneId);
     const selectedOperator = zoneOperators.find((o) => o.id === selectedOperatorId);
     const adpSummaryInfo =
-      deliveryMode === 'ADP_HOSTEL' && selectedOperator
+      deliveryCategory === 'WITHIN_ZONE' && selectedOperator
         ? {
             hostelName: selectedOperator.hostelName,
             zoneName: selectedZone?.name || 'UNILESA Zone',
@@ -412,7 +402,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                   <div className="flex justify-between items-center text-xs pt-2 border-t border-slate-200/60">
                     <span className="text-slate-500">Delivery Address:</span>
                     <span className="font-medium text-slate-800 text-right max-w-xs truncate">
-                      {address}, {state}
+                      {address}, {outsideState}
                     </span>
                   </div>
                 )}

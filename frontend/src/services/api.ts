@@ -469,12 +469,28 @@ export const adminApi = {
     const res = await apiClient.post(`/admin/adp/applications/${id}/verify-bank`);
     return res.data?.data;
   },
+  approveAdpBankManually: async (id: string, notes?: string) => {
+    const res = await apiClient.post(`/admin/adp/applications/${id}/approve-bank`, { notes });
+    return res.data?.data;
+  },
   verifyAdpTrack: async (id: string, data: { track: 'STUDENT' | 'HOSTEL' | 'PAYMENT'; status: string; notes?: string }) => {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/track`, data);
     return res.data?.data;
   },
   approveAdpOperator: async (id: string, notes?: string) => {
     const res = await apiClient.patch(`/admin/adp/applications/${id}/approve`, { notes });
+    return res.data?.data;
+  },
+  rejectAdpOperator: async (id: string, reason: string) => {
+    const res = await apiClient.patch(`/admin/adp/applications/${id}/reject`, { reason });
+    return res.data?.data;
+  },
+  reopenAdpOperator: async (id: string, reason?: string) => {
+    const res = await apiClient.patch(`/admin/adp/applications/${id}/reopen`, { reason });
+    return res.data?.data;
+  },
+  reactivateAdpOperator: async (id: string, notes?: string) => {
+    const res = await apiClient.patch(`/admin/adp/applications/${id}/reactivate`, { notes });
     return res.data?.data;
   },
   suspendAdpOperator: async (id: string, reason: string) => {
@@ -498,12 +514,20 @@ export const adminApi = {
     const res = await apiClient.get('/admin/adp/earnings', { params });
     return res.data?.data ?? [];
   },
+  listAdpPayoutBatches: async () => {
+    const res = await apiClient.get('/admin/adp/payout-batches');
+    return res.data?.data ?? [];
+  },
   createAdpPayoutBatch: async (data: { operatorId: string; earningIds: string[]; channel?: string }) => {
     const res = await apiClient.post('/admin/adp/payout-batches', data);
     return res.data?.data;
   },
   executeAdpPayoutBatch: async (batchId: string) => {
     const res = await apiClient.post(`/admin/adp/payout-batches/${batchId}/execute`);
+    return res.data;
+  },
+  verifyAdpPayoutBatch: async (batchId: string) => {
+    const res = await apiClient.post(`/admin/adp/payout-batches/${batchId}/verify`);
     return res.data;
   },
 };
@@ -522,21 +546,23 @@ export const zonesApi = {
 export interface AdpApplicationPayload {
   coverageZoneId: string;
   fullName: string;
-  matricNumber?: string;
-  institution?: string;
-  faculty: string;
-  department: string;
-  academicLevel: string;
+  matricNumber: string;
   phone: string;
   email: string;
-  studentIdDocPath?: string | null;
   hostelName: string;
   hostelAddress: string;
-  closestLandmark?: string;
+  latitude?: number | null;
+  longitude?: number | null;
   bankName: string;
   bankCode: string;
   accountNumber: string;
   accountName: string;
+  institution?: string;
+  faculty?: string;
+  department?: string;
+  academicLevel?: string;
+  studentIdDocPath?: string | null;
+  closestLandmark?: string;
   alternativeContact?: string;
 }
 
@@ -569,6 +595,10 @@ export const adpApi = {
   submitApplication: async (payload: AdpApplicationPayload) => {
     const res = await apiClient.post('/adp/apply', payload);
     return res.data;
+  },
+  getMyStatus: async () => {
+    const res = await apiClient.get('/adp/my-status');
+    return res.data?.data;
   },
   getMyApplications: async () => {
     const res = await apiClient.get('/adp/my-applications');
