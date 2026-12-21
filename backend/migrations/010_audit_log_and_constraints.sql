@@ -2,23 +2,21 @@
 -- Additive, idempotent migration for AuditLog and ADP uniqueness constraints.
 -- Rollback: backend/migrations/010_audit_log_and_constraints_rollback.sql
 
--- 1. AuditLog table -----------------------------------------------------------
+-- 1. AuditLog table (matches Prisma AuditLog model) -------------------------
 CREATE TABLE IF NOT EXISTS "AuditLog" (
   "id" UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  "actorId" TEXT,
-  "actorEmail" VARCHAR(255),
-  "actorRole" VARCHAR(100),
-  "action" VARCHAR(120) NOT NULL,
-  "entityType" VARCHAR(100) NOT NULL,
-  "entityId" TEXT,
-  "oldValue" JSONB,
-  "newValue" JSONB,
-  "metadata" JSONB,
+  "userId" TEXT,
+  "action" TEXT NOT NULL,
+  "targetTable" TEXT,
+  "targetId" TEXT,
+  "oldValues" JSONB,
+  "newValues" JSONB,
+  "ipAddress" TEXT,
   "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS "idx_audit_log_created_at" ON "AuditLog" ("createdAt" DESC);
-CREATE INDEX IF NOT EXISTS "idx_audit_log_entity" ON "AuditLog" ("entityType", "entityId");
+CREATE INDEX IF NOT EXISTS "idx_audit_log_target" ON "AuditLog" ("targetTable", "targetId");
 CREATE INDEX IF NOT EXISTS "idx_audit_log_action" ON "AuditLog" ("action");
 
 ALTER TABLE IF EXISTS "AuditLog" ENABLE ROW LEVEL SECURITY;

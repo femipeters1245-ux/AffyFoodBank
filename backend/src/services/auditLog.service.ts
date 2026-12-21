@@ -18,40 +18,40 @@ export interface AuditLogInput {
 
 class AuditLogService {
   /**
-   * Append an immutable audit log record (who, when, what, oldValue, newValue).
-   * Tries Prisma first and falls back to Supabase Admin. Never throws to avoid
-   * breaking primary operations if the AuditLog table is not yet migrated.
+   * Append an immutable audit log record (who, when, what, oldValues, newValues).
+   * Maps to the Prisma AuditLog model (`userId`, `action`, `targetTable`, `targetId`, `oldValues`, `newValues`).
    */
   async record(input: AuditLogInput): Promise<void> {
     const id = uuidv4();
     const now = new Date();
+    const enrichedNewValues = {
+      ...(typeof input.newValue === 'object' && input.newValue !== null ? (input.newValue as Record<string, unknown>) : { value: input.newValue ?? null }),
+      ...(input.actorEmail ? { _actorEmail: input.actorEmail } : {}),
+      ...(input.actorRole ? { _actorRole: input.actorRole } : {}),
+      ...(input.metadata ? { _metadata: input.metadata } : {}),
+    };
+
     const payload = {
       id,
-      actorId: input.actorId ?? null,
-      actorEmail: input.actorEmail ?? null,
-      actorRole: input.actorRole ?? null,
+      userId: input.actorId ?? null,
       action: input.action,
-      entityType: input.entityType,
-      entityId: input.entityId ?? null,
-      oldValue: input.oldValue ?? null,
-      newValue: input.newValue ?? null,
-      metadata: input.metadata ?? null,
+      targetTable: input.entityType,
+      targetId: input.entityId ?? null,
+      oldValues: input.oldValue ?? null,
+      newValues: enrichedNewValues,
       createdAt: now.toISOString(),
     };
 
     try {
-      await (prisma as any).auditLog.create({
+      await prisma.auditLog.create({
         data: {
           id,
-          actorId: payload.actorId,
-          actorEmail: payload.actorEmail,
-          actorRole: payload.actorRole,
+          userId: payload.userId,
           action: payload.action,
-          entityType: payload.entityType,
-          entityId: payload.entityId,
-          oldValue: payload.oldValue as any,
-          newValue: payload.newValue as any,
-          metadata: payload.metadata as any,
+          targetTable: payload.targetTable,
+          targetId: payload.targetId,
+          oldValues: payload.oldValues as any,
+          newValues: payload.newValues as any,
           createdAt: now,
         },
       });
@@ -77,13 +77,27 @@ class AuditLogService {
    */
   async list(limit = 100, actionFilter?: string): Promise<any[]> {
     const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 500);
+    const formatRow = (r: any) => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      actorId: r.userId ?? null,
+      actorEmail: r.newValues?._actorEmail ?? r.user?.email ?? null,
+      actorRole: r.newValues?._actorRole ?? null,
+      action: r.action,
+      entityType: r.targetTable ?? 'System',
+      entityId: r.targetId ?? null,
+      oldValue: r.oldValues ?? null,
+      newValue: r.newValues ?? null,
+    });
+
     try {
-      const rows = await (prisma as any).auditLog.findMany({
+      const rows = await prisma.auditLog.findMany({
         where: actionFilter ? { action: actionFilter } : undefined,
+        include: { user: { select: { email: true } } },
         orderBy: { createdAt: 'desc' },
         take: safeLimit,
       });
-      if (rows && rows.length > 0) return rows;
+      if (rows && rows.length > 0) return rows.map(formatRow);
     } catch {
       // Fallback to Supabase Admin
     }
@@ -99,7 +113,7 @@ class AuditLogService {
           query = query.eq('action', actionFilter);
         }
         const { data, error } = await query;
-        if (!error && data) return data;
+        if (!error && data) return data.map(formatRow);
       } catch (err: any) {
         logger.warn('[AuditLogService] Supabase list warning:', err?.message);
       }
