@@ -1,6 +1,7 @@
 // backend/src/routes/adp.ts
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware/authenticate';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { adpOperatorService } from '../services/adpOperator.service';
 import { storageService } from '../services/storage.service';
 import { transactPayService } from '../services/transactpay.service';
@@ -206,7 +207,14 @@ adpRouter.post('/my/bank/change-request', authenticate, async (req: Request, res
  * PATCH /api/v1/adp/my/orders/:orderId/confirm-collection
  * Allows operator to confirm student collection
  */
-adpRouter.patch('/my/orders/:orderId/confirm-collection', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+const collectionRateLimit = createRateLimiter({
+  keyPrefix: 'adp-collection-code',
+  windowMs: 60_000,
+  max: 15,
+  message: 'Too many collection code verification attempts. Please wait a minute.',
+});
+
+adpRouter.patch('/my/orders/:orderId/confirm-collection', authenticate, collectionRateLimit, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user?.sub;
     if (!userId) {
