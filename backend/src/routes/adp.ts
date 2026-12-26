@@ -3,11 +3,21 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware/authenticate';
 import { createRateLimiter } from '../middleware/rateLimit';
 import { adpOperatorService } from '../services/adpOperator.service';
+import { systemSettingService } from '../services/systemSetting.service';
 import { storageService } from '../services/storage.service';
 import { transactPayService } from '../services/transactpay.service';
 import { BadRequestError, UnauthorizedError } from '../utils/errors';
 
 export const adpRouter = Router();
+
+/**
+ * GET /api/v1/adp/registration-status
+ * Public, read-only endpoint returning ONLY whether ADP registration is OPEN or CLOSED.
+ */
+adpRouter.get('/registration-status', async (_req: Request, res: Response) => {
+  const status = await systemSettingService.getAdpRegistrationStatus();
+  return res.json({ status });
+});
 
 /**
  * GET /api/v1/adp/banks

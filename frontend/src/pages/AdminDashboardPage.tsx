@@ -118,6 +118,9 @@ export const AdminDashboardPage: React.FC = () => {
   const { user } = useAuth();
 
   const roleLower = (user?.role || '').toLowerCase();
+  const isSuperAdmin =
+    roleLower === 'superadmin' ||
+    user?.email?.toLowerCase() === 'affybrand@gmail.com';
   const isAdminOrSuperAdmin =
     roleLower === 'admin' ||
     roleLower === 'superadmin' ||
@@ -226,6 +229,13 @@ export const AdminDashboardPage: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditLogsLoading, setAuditLogsLoading] = useState(false);
   const [auditActionFilter, setAuditActionFilter] = useState<string>('');
+
+  const [adpRegSetting, setAdpRegSetting] = useState<{
+    status: 'OPEN' | 'CLOSED';
+    updatedBy: string | null;
+    updatedAt: string | null;
+  }>({ status: 'CLOSED', updatedBy: null, updatedAt: null });
+  const [togglingAdpReg, setTogglingAdpReg] = useState(false);
 
   // ─── TransactPay Dedicated Funding Events Oversight ─────────────────────────
   const [fundingEvents, setFundingEvents] = useState<any[]>([]);
@@ -844,6 +854,7 @@ export const AdminDashboardPage: React.FC = () => {
   useEffect(() => {
     if (activeTab === 'adp-applications' || activeTab === 'adp-operators') {
       loadAdpApplications();
+      adminApi.getAdpRegistrationStatus().then(setAdpRegSetting).catch(() => {});
     }
   }, [activeTab, loadAdpApplications]);
 
@@ -3249,6 +3260,76 @@ export const AdminDashboardPage: React.FC = () => {
       ========================================================================= */}
       {(activeTab === 'adp-applications' || activeTab === 'adp-operators') && (
         <div className="space-y-6 animate-fadeIn">
+          {/* ADP Registration Availability Control */}
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2.5">
+                <h3 className="text-sm font-black text-slate-900">ADP Registration Availability</h3>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase border ${
+                    adpRegSetting.status === 'OPEN'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-100 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  {adpRegSetting.status}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                {adpRegSetting.updatedBy
+                  ? `Last changed by ${adpRegSetting.updatedBy}${adpRegSetting.updatedAt ? ` on ${new Date(adpRegSetting.updatedAt).toLocaleString('en-GB')}` : ''}`
+                  : 'Defaulted to CLOSED (Super Admin can open or close new ADP registrations at any time).'}
+              </p>
+            </div>
+
+            {isSuperAdmin ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={togglingAdpReg || adpRegSetting.status === 'OPEN'}
+                  onClick={async () => {
+                    if (!window.confirm('Set ADP Registration Availability to OPEN? New applicants will be able to submit applications.')) return;
+                    try {
+                      setTogglingAdpReg(true);
+                      const res = await adminApi.setAdpRegistrationStatus('OPEN');
+                      if (res?.data) setAdpRegSetting(res.data);
+                      showToast('✓ ADP Registration Availability set to OPEN');
+                    } catch (err: any) {
+                      alert(err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to update setting');
+                    } finally {
+                      setTogglingAdpReg(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-40 transition"
+                >
+                  Set OPEN
+                </button>
+                <button
+                  type="button"
+                  disabled={togglingAdpReg || adpRegSetting.status === 'CLOSED'}
+                  onClick={async () => {
+                    if (!window.confirm('Set ADP Registration Availability to CLOSED? New ADP applications will be blocked immediately.')) return;
+                    try {
+                      setTogglingAdpReg(true);
+                      const res = await adminApi.setAdpRegistrationStatus('CLOSED');
+                      if (res?.data) setAdpRegSetting(res.data);
+                      showToast('✓ ADP Registration Availability set to CLOSED');
+                    } catch (err: any) {
+                      alert(err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to update setting');
+                    } finally {
+                      setTogglingAdpReg(false);
+                    }
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-40 transition"
+                >
+                  Set CLOSED
+                </button>
+              </div>
+            ) : (
+              <span className="text-[11px] font-semibold text-slate-400">Super Admin only</span>
+            )}
+          </div>
+
           {/* Header & Metrics */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-6">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-5">

@@ -264,16 +264,16 @@ export const AdpDashboardPage: React.FC = () => {
           </p>
           <div className="flex justify-center gap-4">
             <Link
-              to="/adp/apply"
+              to="/adp/status"
               className="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl transition"
             >
-              Apply as Delivery Port
+              Check Application Status
             </Link>
             <Link
-              to="/adp/status"
+              to="/"
               className="px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition"
             >
-              Check Application Status
+              Back to Marketplace
             </Link>
           </div>
         </div>

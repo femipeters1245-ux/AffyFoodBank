@@ -1041,6 +1041,49 @@ router.post('/delivery-fee', async (req: Request, res: Response, next: NextFunct
 // ─── ADP Delivery Port Operator Verification ──────────────────────────────────
 
 /**
+ * GET /api/v1/admin/adp/registration-status
+ * Returns ADP registration availability (OPEN / CLOSED) + audit metadata.
+ */
+router.get('/adp/registration-status', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { systemSettingService } = await import('../services/systemSetting.service');
+    const details = await systemSettingService.getAdpRegistrationDetails();
+    res.json({ status: 'success', data: details });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PATCH /api/v1/admin/adp/registration-status
+ * Toggle ADP registration availability (OPEN / CLOSED). Super Admin ONLY.
+ */
+router.patch('/adp/registration-status', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const roleLower = String(req.user?.role || '').toLowerCase();
+    const emailLower = String(req.user?.email || '').toLowerCase();
+    const isSuperAdmin = roleLower === 'superadmin' || emailLower === 'affybrand@gmail.com';
+    if (!isSuperAdmin) {
+      throw new ForbiddenError('Only Super Admin can change ADP registration availability');
+    }
+
+    const { systemSettingService } = await import('../services/systemSetting.service');
+    const updated = await systemSettingService.setAdpRegistrationStatus(req.body?.status, {
+      id: req.user?.sub,
+      email: req.user?.email,
+      role: req.user?.role,
+    });
+    res.json({
+      status: 'success',
+      message: `ADP registration is now ${updated.status}`,
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * GET /api/v1/admin/adp/applications
  * List all ADP student delivery port applications with optional filters
  */

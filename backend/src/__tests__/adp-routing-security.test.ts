@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import app from '../app';
 import prisma from '../prisma/client';
 import { adpOperatorService } from '../services/adpOperator.service';
+import { systemSettingService } from '../services/systemSetting.service';
 import { coverageZoneService } from '../services/coverageZone.service';
 import { ForbiddenError } from '../utils/errors';
 
@@ -42,6 +43,7 @@ describe('ADP Routing, One-App-Per-User & Dashboard Security (Phases 2-5)', () =
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.spyOn(systemSettingService, 'getAdpRegistrationStatus').mockResolvedValue('OPEN');
   });
 
   describe('1. Single Source of Truth: getMyAdpStatus', () => {

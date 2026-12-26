@@ -44,14 +44,7 @@ export const App: React.FC = () => {
                   }
                 />
                 <Route path="/orders/:orderReference" element={<OrderTrackingPage />} />
-                <Route
-                  path="/adp/apply"
-                  element={
-                    <ProtectedRoute>
-                      <AdpApplicationPage />
-                    </ProtectedRoute>
-                  }
-                />
+                <Route path="/adp/apply" element={<AdpApplicationPage />} />
                 <Route
                   path="/adp/status"
                   element={

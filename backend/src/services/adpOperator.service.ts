@@ -7,6 +7,7 @@ import { encryptSensitiveData, decryptSensitiveData, maskAccountNumber } from '.
 import { transactPayService } from './transactpay.service';
 import logger from '../utils/logger';
 import { BadRequestError, NotFoundError, ForbiddenError } from '../utils/errors';
+import { systemSettingService } from './systemSetting.service';
 
 export interface SubmitAdpApplicationInput {
   coverageZoneId: string;
@@ -95,12 +96,59 @@ export class AdpOperatorService {
   }
 
   /**
+   * Shared server-side guard: blocks NEW ADP submissions when registration is CLOSED.
+   * Reopened rejected applications remain allowed to submit their correction.
+   */
+  async assertAdpRegistrationOpenForUser(userId: string): Promise<void> {
+    const regStatus = await systemSettingService.getAdpRegistrationStatus();
+    if (regStatus === 'OPEN') {
+      return;
+    }
+
+    let userExisting: any = null;
+    try {
+      userExisting = await prisma.adpOperator.findFirst({
+        where: { userId, status: { notIn: ['SUPERSEDED'] } },
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch {
+      if (supabaseAdmin) {
+        const { data } = await supabaseAdmin
+          .from('AdpOperator')
+          .select('id, status, reopenedForCorrection')
+          .eq('userId', userId)
+          .neq('status', 'SUPERSEDED')
+          .order('createdAt', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        userExisting = data;
+      }
+    }
+
+    const isReopened = Boolean(
+      userExisting &&
+        userExisting.status === 'REJECTED' &&
+        userExisting.reopenedForCorrection === true,
+    );
+    if (isReopened) {
+      return;
+    }
+
+    const err: any = new ForbiddenError('ADP registration is temporarily closed');
+    err.code = 'ADP_REGISTRATION_CLOSED';
+    throw err;
+  }
+
+  /**
    * Submits a new ADP Student Delivery Port application.
    */
   async submitApplication(userId: string, input: SubmitAdpApplicationInput) {
     if (!userId) {
       throw new BadRequestError('User ID is required');
     }
+
+    // Enforce global ADP registration availability BEFORE any validation or DB write
+    await this.assertAdpRegistrationOpenForUser(userId);
 
     // 1. Validate required fields (11 essential registration fields)
     const required = [

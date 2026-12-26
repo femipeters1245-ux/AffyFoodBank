@@ -5,6 +5,7 @@ import {
   maskAccountNumber,
 } from '../services/encryption.service';
 import { adpOperatorService, checkNameMatch } from '../services/adpOperator.service';
+import { systemSettingService } from '../services/systemSetting.service';
 import { coverageZoneService } from '../services/coverageZone.service';
 import { transactPayService } from '../services/transactpay.service';
 import prisma from '../prisma/client';
@@ -68,6 +69,7 @@ jest.mock('../services/supabase-admin.service', () => ({
 describe('ADP Operator & Financial Encryption Suite', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.spyOn(systemSettingService, 'getAdpRegistrationStatus').mockResolvedValue('OPEN');
   });
 
   describe('1. Sensitive Financial Data Encryption (AES-256-GCM)', () => {

@@ -554,6 +554,14 @@ export const adminApi = {
     const res = await apiClient.get('/admin/audit-logs', { params: action ? { action } : undefined });
     return res.data?.data ?? [];
   },
+  getAdpRegistrationStatus: async (): Promise<{ status: 'OPEN' | 'CLOSED'; updatedBy: string | null; updatedAt: string | null }> => {
+    const res = await apiClient.get('/admin/adp/registration-status');
+    return res.data?.data ?? { status: 'CLOSED', updatedBy: null, updatedAt: null };
+  },
+  setAdpRegistrationStatus: async (status: 'OPEN' | 'CLOSED') => {
+    const res = await apiClient.patch('/admin/adp/registration-status', { status });
+    return res.data;
+  },
 };
 
 export const zonesApi = {
@@ -591,6 +599,14 @@ export interface AdpApplicationPayload {
 }
 
 export const adpApi = {
+  getRegistrationStatus: async (): Promise<'OPEN' | 'CLOSED'> => {
+    try {
+      const res = await apiClient.get('/adp/registration-status');
+      return res.data?.status === 'OPEN' ? 'OPEN' : 'CLOSED';
+    } catch {
+      return 'CLOSED';
+    }
+  },
   getBanks: async () => {
     const res = await apiClient.get('/adp/banks');
     return res.data?.banks ?? [];

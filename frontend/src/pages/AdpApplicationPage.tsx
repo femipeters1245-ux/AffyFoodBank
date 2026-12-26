@@ -20,6 +20,8 @@ export const AdpApplicationPage: React.FC = () => {
 
   // Status check before showing form (no flash of registration form)
   const [checkingStatus, setCheckingStatus] = useState(true);
+  const [registrationStatus, setRegistrationStatus] = useState<'OPEN' | 'CLOSED'>('CLOSED');
+  const [isReopenedApp, setIsReopenedApp] = useState(false);
   const [reopenedNotice, setReopenedNotice] = useState<string | null>(null);
   const submittingRef = useRef(false);
 
@@ -64,18 +66,19 @@ export const AdpApplicationPage: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [submissionSuccess, setSubmissionSuccess] = useState<any | null>(null);
 
-  // Check existing ADP application status BEFORE rendering form
+  // Check existing ADP application status + global registration availability BEFORE rendering form
   useEffect(() => {
     let cancelled = false;
     async function checkMyStatus() {
-      if (!isAuthenticated) {
-        setCheckingStatus(false);
-        return;
-      }
       try {
         setCheckingStatus(true);
-        const statusRes = await adpApi.getMyStatus();
+        const availabilityPromise = adpApi.getRegistrationStatus();
+        const myStatusPromise = isAuthenticated ? adpApi.getMyStatus().catch(() => null) : Promise.resolve(null);
+
+        const [availability, statusRes] = await Promise.all([availabilityPromise, myStatusPromise]);
         if (cancelled) return;
+
+        setRegistrationStatus(availability === 'OPEN' ? 'OPEN' : 'CLOSED');
 
         if (statusRes?.state === 'APPROVED_ACTIVE') {
           navigate('/adp/dashboard', { replace: true });
@@ -90,6 +93,7 @@ export const AdpApplicationPage: React.FC = () => {
             navigate('/adp/status', { replace: true });
             return;
           }
+          setIsReopenedApp(true);
           // Reopened by admin for one correction: pre-fill non-sensitive fields
           const app = statusRes.application;
           if (app) {
@@ -107,6 +111,7 @@ export const AdpApplicationPage: React.FC = () => {
         }
       } catch (err) {
         console.warn('Could not check existing ADP status:', err);
+        if (!cancelled) setRegistrationStatus('CLOSED');
       } finally {
         if (!cancelled) setCheckingStatus(false);
       }
@@ -316,6 +321,32 @@ export const AdpApplicationPage: React.FC = () => {
         <div className="bg-white rounded-3xl p-8 shadow-sm border border-slate-200 flex flex-col items-center space-y-4">
           <div className="w-10 h-10 border-4 border-brand-200 border-t-brand-600 rounded-full animate-spin" />
           <p className="text-sm font-medium text-slate-600">Checking your Delivery Port application status...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (registrationStatus !== 'OPEN' && !isReopenedApp) {
+    return (
+      <div className="max-w-xl mx-auto py-12 px-4 text-center">
+        <div className="bg-white rounded-3xl shadow-sm border border-slate-200 p-8 sm:p-10 space-y-4">
+          <div className="w-16 h-16 bg-amber-50 text-amber-600 border border-amber-200 rounded-full flex items-center justify-center mx-auto text-2xl">
+            📍
+          </div>
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase">
+            ADP REGISTRATION TEMPORARILY CLOSED
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
+            Thank you for your interest in becoming an Affy&apos;s Delivery Port partner. Our registration process is temporarily closed. Please check back later for updates.
+          </p>
+          <div className="pt-2">
+            <Link
+              to="/"
+              className="inline-flex items-center justify-center min-h-[44px] px-6 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm rounded-xl transition"
+            >
+              Back to Marketplace
+            </Link>
+          </div>
         </div>
       </div>
     );
