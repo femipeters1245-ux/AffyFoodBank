@@ -21,6 +21,7 @@ import { OrderTrackingPage } from './pages/OrderTrackingPage';
 import { AdpApplicationPage } from './pages/AdpApplicationPage';
 import { AdpApplicationStatusPage } from './pages/AdpApplicationStatusPage';
 import { AdpDashboardPage } from './pages/AdpDashboardPage';
+import { PaymentReturnPage } from './pages/PaymentReturnPage';
 
 export const App: React.FC = () => {
   return (
@@ -46,6 +47,14 @@ export const App: React.FC = () => {
                   }
                 />
                 <Route path="/orders/:orderReference" element={<OrderTrackingPage />} />
+                <Route
+                  path="/payment/return"
+                  element={
+                    <ProtectedRoute>
+                      <PaymentReturnPage />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route path="/adp/apply" element={<AdpApplicationPage />} />
                 <Route
                   path="/adp/status"

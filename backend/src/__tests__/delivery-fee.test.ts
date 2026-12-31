@@ -9,9 +9,36 @@ import {
   DEFAULT_DELIVERY_CONFIG,
 } from '../services/deliveryFee.service';
 import jwt from 'jsonwebtoken';
+import { supabaseAdmin } from '../services/supabase-admin.service';
 
 describe('Centralized Delivery Fee Management & Checkout Sync', () => {
   const JWT_SECRET = process.env.JWT_SECRET || 'affy-dev-secret-key-foodbank-2026';
+
+  let checkoutCustomerToken = jwt.sign(
+    { sub: 'cust-user-1', email: 'customer@affyfoodbank.ng', role: 'Customer', permissions: [] },
+    JWT_SECRET,
+    { expiresIn: '1h' }
+  );
+
+  beforeAll(async () => {
+    process.env.TRANSACTPAY_PUBLIC_KEY = process.env.TRANSACTPAY_PUBLIC_KEY || 'test-pk';
+    process.env.TRANSACTPAY_ENCRYPTION_KEY = process.env.TRANSACTPAY_ENCRYPTION_KEY || 'test-enc';
+    if (supabaseAdmin) {
+      const { data: activeUser } = await supabaseAdmin
+        .from('User')
+        .select('id, email')
+        .eq('isActive', true)
+        .limit(1)
+        .maybeSingle();
+      if (activeUser) {
+        checkoutCustomerToken = jwt.sign(
+          { sub: activeUser.id, email: activeUser.email, role: 'Customer', permissions: [] },
+          JWT_SECRET,
+          { expiresIn: '1h' }
+        );
+      }
+    }
+  });
 
   const logisticsToken = jwt.sign(
     { sub: 'logistics-user-1', email: 'logistics@affyfoodbank.ng', role: 'LogisticsStaff', permissions: [] },
@@ -194,10 +221,12 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
       // any payment is initiated, so a tampered client price can never set the total.
       const res = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
+        .set('Authorization', `Bearer ${checkoutCustomerToken}`)
         .send({
           email: 'tamper@affyfoodbank.ng',
           amountNaira: 500,
-          location: 'Ilesa Central (Roundabout, Isokun, Imo)',
+          deliveryCategory: 'OUTSIDE_ZONE',
+          address: 'Ilesa Central (Roundabout, Isokun, Imo)',
           items: [
             { productId: 'test-p1', name: 'Rice', quantity: 1, priceCents: 1 },
           ],
@@ -205,7 +234,7 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
 
       expect(res.status).toBe(400);
       const errMsg = res.body.error || res.body.message;
-      expect(errMsg).toMatch(/not found/i);
+      expect(errMsg).toMatch(/no longer available|not found/i);
     });
 
     it('Milestone 2: should support within-zone (₦700) and outside-zone (₦800) fees with pricing versioning', async () => {
@@ -271,17 +300,19 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
       // 1. Rejects WITHIN_ZONE without an ADP operator (doorstep inside zone is strictly forbidden)
       const insideWithoutOp = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
+        .set('Authorization', `Bearer ${checkoutCustomerToken}`)
         .send({
           email: 'customer@affyfoodbank.ng',
           deliveryCategory: 'WITHIN_ZONE',
           items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
         });
       expect(insideWithoutOp.status).toBe(400);
-      expect(insideWithoutOp.body.message || insideWithoutOp.body.error).toMatch(/Doorstep delivery is not offered inside UNILESA coverage zones/);
+      expect(insideWithoutOp.body.message || insideWithoutOp.body.error).toMatch(/select an active Affy Delivery Port|Doorstep delivery is not offered/i);
 
       // 2. Rejects OUTSIDE_ZONE when an ADP operator is improperly passed
       const outsideWithOp = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
+        .set('Authorization', `Bearer ${checkoutCustomerToken}`)
         .send({
           email: 'customer@affyfoodbank.ng',
           deliveryCategory: 'OUTSIDE_ZONE',
@@ -290,11 +321,12 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
           items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
         });
       expect(outsideWithOp.status).toBe(400);
-      expect(outsideWithOp.body.message || outsideWithOp.body.error).toMatch(/ADP hostel pickup is only available inside official coverage zones/);
+      expect(outsideWithOp.body.message || outsideWithOp.body.error).toMatch(/only allowed for within-zone pickup|only available inside official coverage zones/i);
 
       // 3. Rejects OUTSIDE_ZONE when street address is missing
       const outsideNoAddress = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
+        .set('Authorization', `Bearer ${checkoutCustomerToken}`)
         .send({
           email: 'customer@affyfoodbank.ng',
           deliveryCategory: 'OUTSIDE_ZONE',
@@ -302,12 +334,13 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
           items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
         });
       expect(outsideNoAddress.status).toBe(400);
-      expect(outsideNoAddress.body.message || outsideNoAddress.body.error).toMatch(/valid delivery address is required/);
+      expect(outsideNoAddress.body.message || outsideNoAddress.body.error).toMatch(/Delivery address is required/i);
 
       // 4. A well-formed OUTSIDE_ZONE request still fails closed when the product
       // is not in the catalogue, because the server never trusts client prices.
       const validOutside = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
+        .set('Authorization', `Bearer ${checkoutCustomerToken}`)
         .send({
           email: 'customer@affyfoodbank.ng',
           deliveryCategory: 'OUTSIDE_ZONE',
@@ -316,11 +349,12 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
           items: [{ productId: 'p1', name: 'Beans', quantity: 1, priceCents: 100000 }],
         });
       expect(validOutside.status).toBe(400);
-      expect(validOutside.body.message || validOutside.body.error).toMatch(/not found/i);
+      expect(validOutside.body.message || validOutside.body.error).toMatch(/no longer available|not found/i);
 
       // 5. Rejects WITHIN_ZONE with invalid or non-existent adpOperatorId
       const invalidOp = await request(app)
         .post('/api/v1/payments/transactpay/create-order')
+        .set('Authorization', `Bearer ${checkoutCustomerToken}`)
         .send({
           email: 'customer@affyfoodbank.ng',
           deliveryCategory: 'WITHIN_ZONE',
@@ -328,7 +362,7 @@ describe('Centralized Delivery Fee Management & Checkout Sync', () => {
           items: [{ productId: 'p1', name: 'Rice', quantity: 1, priceCents: 100000 }],
         });
       expect(invalidOp.status).toBe(400);
-      expect(invalidOp.body.message || invalidOp.body.error).toMatch(/selected ADP delivery port is not valid/);
+      expect(invalidOp.body.message || invalidOp.body.error).toMatch(/Selected Delivery Port is not active|not valid/i);
     });
   });
 });

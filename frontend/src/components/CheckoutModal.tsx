@@ -41,6 +41,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
   const [showTransactPay, setShowTransactPay] = useState(false);
   const [createdOrderRef, setCreatedOrderRef] = useState<string | undefined>(undefined);
   const [isInitiating, setIsInitiating] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<{
     reference: string;
     paidAt: string;
@@ -211,8 +212,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
         : null;
 
     setIsInitiating(true);
+    setCheckoutError(null);
     try {
-      // Create TransactPay order on backend
+      // Server recomputes all item prices + delivery fee from DB and creates PENDING order
       const orderRes = await paymentsApi.createTransactPayOrder({
         amountNaira: grandTotalCents / 100,
         email: email || user?.email || 'customer@affyfoodbank.ng',
@@ -231,67 +233,22 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
         })),
       });
 
-        const activeOrderRef = orderRes?.orderReference || `TP_ORD_${Date.now()}`;
-        setCreatedOrderRef(activeOrderRef);
-
-        // Mark whether this order was created live on the TransactPay gateway
-        // (isSandbox: true means create-order fell back to local simulation — TransactPay doesn't know the ref)
-        (window as any).__transactpayLiveOrder = !orderRes?.isSandbox;
-
-        // Check if TransactPay Standard Kit Checkout SDK is loaded (from transactpay.readme.io)
-        if (typeof (window as any).CheckoutNS?.PaymentCheckout === 'function') {
-          const config = await paymentsApi.getConfig();
-          const names = (fullName || 'Customer').trim().split(' ');
-          const Checkout = new (window as any).CheckoutNS.PaymentCheckout({
-            orderId: activeOrderRef,
-            orderReference: activeOrderRef,
-            reference: activeOrderRef,
-            merchantReference: activeOrderRef,
-            firstName: names[0] || 'Customer',
-            lastName: names.slice(1).join(' ') || 'User',
-            mobile: phone,
-            country: 'NG',
-            email: email || user?.email || 'customer@affyfoodbank.ng',
-            currency: 'NGN',
-            amount: grandTotalCents / 100,
-            description: 'Affy FoodBank Raw Foodstuff Order',
-            apiKey: config.publicKey,
-            encryptionKey: config.encryptionKey,
-            onCompleted: async (data: any) => {
-              console.log('[TransactPay Standard Kit] Payment completed:', data);
-              try {
-                await paymentsApi.verifyTransactPay(data?.reference || activeOrderRef);
-              } catch (vErr) {
-                console.warn('[TransactPay] Verification notice:', vErr);
-              }
-              handleTransactPaySuccess({
-                reference: data?.reference || activeOrderRef,
-                channel: data?.paymentMethod || 'TRANSACTPAY',
-                amountCents: grandTotalCents,
-                paidAt: new Date().toISOString(),
-                adpInfo: adpSummaryInfo,
-              });
-            },
-            onClose: () => {
-              console.warn('[TransactPay Standard Kit] Checkout modal closed by user');
-            },
-            onError: (err: any) => {
-              console.warn('[TransactPay Standard Kit] SDK error, fallback to embedded modal:', err);
-              setShowTransactPay(true);
-            },
-          });
-          Checkout.init();
-        } else {
-          // Fallback to embedded TransactPay modal
-          setShowTransactPay(true);
-        }
-      } catch (err: any) {
-        console.warn('[TransactPay] Gateway initialization notice:', err.message);
-        (window as any).__transactpayLiveOrder = false;
-        setShowTransactPay(true);
-      } finally {
-        setIsInitiating(false);
+      if (orderRes?.checkoutUrl) {
+        window.location.href = orderRes.checkoutUrl;
+        return;
       }
+
+      setCheckoutError('Payment gateway did not return a checkout URL. Please try again.');
+    } catch (err: any) {
+      setCheckoutError(
+        err.response?.data?.error ||
+          err.response?.data?.message ||
+          err.message ||
+          'Could not initiate TransactPay checkout. Please try again.',
+      );
+    } finally {
+      setIsInitiating(false);
+    }
   };
 
   const handleTransactPaySuccess = (paymentData: {
@@ -806,6 +763,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ isOpen, onClose })
                   <span className="text-brand-800 text-base">{formatNaira(grandTotalCents)}</span>
                 </div>
               </div>
+
+              {checkoutError && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                  {checkoutError}
+                </div>
+              )}
 
               {/* Checkout Submit Button */}
               <button

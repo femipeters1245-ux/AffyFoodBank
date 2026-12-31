@@ -1639,6 +1639,24 @@ router.post('/adp/payout-batches/:id/verify', requireRole('FinanceStaff'), async
 // ─── Finance Separation: Marketplace Payments, Refunds & Read-Only Wallet Archive ─
 
 /**
+ * POST /api/v1/admin/finance/payments/:reference/reverify
+ * Only allowed admin action on pending payments: re-runs shared TransactPay Verify Order.
+ */
+router.post('/finance/payments/:reference/reverify', requireRole('FinanceStaff'), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { marketplacePaymentService } = await import('../services/marketplacePayment.service');
+    const outcome = await marketplacePaymentService.verifyAndConfirmPayment(
+      req.params.reference,
+      req.user?.sub,
+      true,
+    );
+    res.json({ status: 'success', data: outcome });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * GET /api/v1/admin/finance/payments
  * Verified & pending marketplace order payments (excludes wallet archive).
  */

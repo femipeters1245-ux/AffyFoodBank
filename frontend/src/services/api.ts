@@ -285,6 +285,14 @@ export const paymentsApi = {
     const res = await apiClient.post('/payments/transactpay/verify', { reference });
     return res.data;
   },
+  getPaymentStatus: async (reference: string) => {
+    const res = await apiClient.get(`/payments/transactpay/status/${encodeURIComponent(reference)}`);
+    return res.data;
+  },
+  retryOrderPayment: async (orderId: string) => {
+    const res = await apiClient.post('/payments/transactpay/retry', { orderId });
+    return res.data;
+  },
   getBanks: async (): Promise<{ status: string; banks: Array<{ name: string; code: string; id?: string }> }> => {
     const res = await apiClient.get('/payments/transactpay/banks');
     return res.data;

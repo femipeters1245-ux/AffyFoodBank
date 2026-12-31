@@ -13,7 +13,7 @@
   },
   "crons": [
     {
-      "path": "/api/v1/payments/transactpay/payout/reconcile-stale",
+      "path": "/api/v1/payments/transactpay/orders/reconcile-stale",
       "schedule": "0 2 * * *"
     }
   ],

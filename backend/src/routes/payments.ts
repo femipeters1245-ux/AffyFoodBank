@@ -16,6 +16,10 @@ import { walletService } from '../services/wallet.service';
 import { transactPayService } from '../services/transactpay.service';
 import { virtualAccountStore } from '../services/virtual-account.store';
 import { fundingService } from '../services/funding.service';
+import { supabaseAdmin } from '../services/supabase-admin.service';
+import { marketplacePaymentService } from '../services/marketplacePayment.service';
+import { createRateLimiter } from '../middleware/rateLimit';
+import logger from '../utils/logger';
 
 const router = Router();
 
@@ -365,274 +369,84 @@ async function recordOrderInDatabase(params: {
   return null;
 }
 
+const checkoutRateLimit = createRateLimiter({
+  keyPrefix: 'tp-create-order',
+  windowMs: 60_000,
+  max: 10,
+  message: 'Too many checkout attempts. Please wait a moment and try again.',
+});
+
 /**
  * POST /api/v1/payments/transactpay/create-order
- * Initiates an order with TransactPay gateway using live RSA-encrypted payload.
- * Specification: https://transactpay.readme.io/reference/post_payment-order-create-1.md
+ * Server-authoritative TransactPay checkout: authenticates user from JWT,
+ * recomputes item prices + delivery fee from DB, creates PENDING order + MarketplacePayment,
+ * and returns the TransactPay hosted checkoutUrl.
  */
-router.post('/transactpay/create-order', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/transactpay/create-order', authenticate, checkoutRateLimit, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const {
-      amountNaira,
-      email,
-      name,
-      phone,
-      address,
-      location,
-      isExpress,
-      items,
-      redirectUrl,
-      deliveryCategory,
-      zoneId,
-      adpOperatorId,
-    } = req.body;
-
-    if (!email) {
-      throw new BadRequestError('Customer email is required');
+    if (!req.user?.sub || !req.user?.email) {
+      throw new UnauthorizedError('Authentication required to place an order.');
     }
 
-    const { getDeliveryFeeConfig, calculateAuthoritativeDeliveryFee, isOfficialZone } = await import('../services/deliveryFee.service');
-    const { coverageZoneService } = await import('../services/coverageZone.service');
-    const feeConfig = await getDeliveryFeeConfig();
+    const originUrl =
+      (req.headers.origin as string) ||
+      `${req.protocol}://${req.get('host')}` ||
+      'https://www.affyfoodbank.com.ng';
 
-    // 1. Authoritative delivery fee calculation & category validation.
-    // Prices are resolved from the database; client-supplied priceCents is ignored.
-    let resolvedItems: Awaited<ReturnType<typeof resolveAuthoritativeItems>> = [];
-    let itemsSubtotalCents = 0;
-
-    let authoritativeDeliveryFeeCents = feeConfig.withinZoneFeeCents;
-    let effectiveCategory: 'WITHIN_ZONE' | 'OUTSIDE_ZONE' = 'WITHIN_ZONE';
-    let validatedOperator: any = null;
-
-    if (deliveryCategory === 'WITHIN_ZONE' || (adpOperatorId && deliveryCategory !== 'OUTSIDE_ZONE')) {
-      effectiveCategory = 'WITHIN_ZONE';
-
-      if (!adpOperatorId) {
-        throw new BadRequestError(
-          'Doorstep delivery is not offered inside UNILESA coverage zones. An approved ADP hostel port must be selected for package pickup.'
-        );
-      }
-
-      // Validate zone if supplied
-      if (zoneId) {
-        await coverageZoneService.validateActiveZone(zoneId);
-      }
-
-      // Validate operator
-      try {
-        const prismaClient = (await import('../prisma/client')).default;
-        validatedOperator = await prismaClient.adpOperator.findUnique({
-          where: { id: adpOperatorId },
-          include: { coverageZone: true },
-        });
-      } catch {
-        const { supabaseAdmin } = await import('../services/supabase-admin.service');
-        if (supabaseAdmin) {
-          const { data } = await supabaseAdmin
-            .from('AdpOperator')
-            .select('*, coverageZone:CoverageZone(*)')
-            .eq('id', adpOperatorId)
-            .maybeSingle();
-          validatedOperator = data;
-        }
-      }
-
-      if (!validatedOperator || !validatedOperator.isActive || validatedOperator.status !== 'APPROVED') {
-        throw new BadRequestError('The selected ADP delivery port is not valid, unapproved, or no longer active. Please choose another port.');
-      }
-
-      if (zoneId && validatedOperator.coverageZoneId !== zoneId) {
-        throw new BadRequestError('The selected ADP delivery port does not match the chosen coverage zone.');
-      }
-
-      authoritativeDeliveryFeeCents = feeConfig.withinZoneFeeCents;
-      resolvedItems = await resolveAuthoritativeItems(items);
-      itemsSubtotalCents = resolvedItems.reduce((s, it) => s + it.quantity * it.priceCents, 0);
-    } else if (deliveryCategory === 'OUTSIDE_ZONE') {
-      effectiveCategory = 'OUTSIDE_ZONE';
-
-      if (adpOperatorId) {
-        throw new BadRequestError('ADP hostel pickup is only available inside official coverage zones. Outside-zone orders must use doorstep delivery.');
-      }
-
-      if (!address || typeof address !== 'string' || address.trim().length === 0) {
-        throw new BadRequestError('A valid delivery address is required for doorstep delivery outside coverage zones.');
-      }
-
-      authoritativeDeliveryFeeCents = feeConfig.outsideZoneFeeCents;
-      resolvedItems = await resolveAuthoritativeItems(items);
-      itemsSubtotalCents = resolvedItems.reduce((s, it) => s + it.quantity * it.priceCents, 0);
-    } else {
-      // Legacy caller backward compatibility
-      const selectedLocation = (location || (address ? address.split(',').pop() : '') || '').trim();
-      const isOfficial = isOfficialZone(selectedLocation);
-
-      if (isOfficial && !adpOperatorId) {
-        throw new BadRequestError(
-          'Doorstep delivery is not offered inside UNILESA coverage zones. An approved ADP hostel port must be selected for package pickup.'
-        );
-      }
-
-      resolvedItems = await resolveAuthoritativeItems(items);
-      itemsSubtotalCents = resolvedItems.reduce((s, it) => s + it.quantity * it.priceCents, 0);
-
-      const legacyCalc = await calculateAuthoritativeDeliveryFee(
-        itemsSubtotalCents,
-        selectedLocation,
-        Boolean(isExpress)
-      );
-      authoritativeDeliveryFeeCents = legacyCalc.deliveryFeeCents;
-      effectiveCategory = legacyCalc.deliveryCategory;
-    }
-
-    const serverExpectedTotalNaira = (itemsSubtotalCents + authoritativeDeliveryFeeCents) / 100;
-
-    // Reject tampered underpayment requests
-    if (amountNaira && Number(amountNaira) < serverExpectedTotalNaira) {
-      throw new BadRequestError(
-        `Payment amount mismatch: Expected ₦${serverExpectedTotalNaira.toLocaleString()} (Items: ₦${(itemsSubtotalCents / 100).toLocaleString()}, Delivery: ₦${(authoritativeDeliveryFeeCents / 100).toLocaleString()}), but received ₦${Number(amountNaira).toLocaleString()}`
-      );
-    }
-    const finalAmountNaira = serverExpectedTotalNaira;
-
-    if (!finalAmountNaira || finalAmountNaira <= 0) {
-      throw new BadRequestError('Valid amount in Naira is required');
-    }
-
-    const orderReference = `TP_ORD_${Date.now()}_${uuidv4().replace(/-/g, '').slice(0, 8)}`;
-    const collectionVerificationCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || '';
-    const encKey = process.env.TRANSACTPAY_ENCRYPTION_KEY;
-
-    // Customer name split
-    const names = (name || 'Customer').trim().split(' ');
-    const firstname = names[0] || 'Customer';
-    const lastname = names.slice(1).join(' ') || 'User';
-
-    const payload = {
-      customer: {
-        firstname,
-        lastname,
-        mobile: phone || '+2348000000000',
-        country: 'NG',
-        email,
+    const result = await marketplacePaymentService.createCheckoutOrder(
+      { sub: req.user.sub, email: req.user.email },
+      {
+        items: req.body?.items || [],
+        deliveryCategory: req.body?.deliveryCategory || 'WITHIN_ZONE',
+        zoneId: req.body?.zoneId,
+        adpOperatorId: req.body?.adpOperatorId,
+        address: req.body?.address,
+        phone: req.body?.phone,
+        originUrl,
       },
-      order: {
-        amount: Number(finalAmountNaira),
-        reference: orderReference,
-        description: 'Affy FoodBank Raw Foodstuff Order',
-        currency: 'NGN',
-      },
-      payment: {
-        RedirectUrl: redirectUrl || `${req.headers.origin || 'https://affy-food-bank-47z63t9vw-affybrand-4960.vercel.app'}/?payment_success=true&ref=${orderReference}`,
-      },
-    };
+    );
 
-    // Live TransactPay encrypted call
-    if (publicKey && encKey) {
-      try {
-        const encryptedData = encryptTransactPayPayload(payload, encKey);
-        const tpRes = await fetch(`${TRANSACTPAY_BASE_URL}/payment/order/create`, {
-          method: 'POST',
-          headers: {
-            'accept': 'application/json',
-            'content-type': 'application/json',
-            'api-key': publicKey,
-          },
-          body: JSON.stringify({ data: encryptedData }),
-        });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
-        const resData: any = await tpRes.json();
-        console.log('[TransactPay Create] Gateway response:', JSON.stringify(resData));
+/**
+ * POST /api/v1/payments/transactpay/retry
+ * Creates a fresh payment attempt & reference for an existing unpaid order.
+ */
+router.post('/transactpay/retry', authenticate, checkoutRateLimit, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!req.user?.sub) throw new UnauthorizedError('Authentication required');
+    const { orderId } = req.body;
+    if (!orderId) throw new BadRequestError('orderId is required');
 
-        // TransactPay create-order success statusCode is '01'
-        if (resData.statusCode === '01' || resData.status === 'success') {
-          // Record pending order in DB
-          await recordOrderInDatabase({
-            orderReference,
-            amountCents: Math.round(Number(finalAmountNaira) * 100),
-            email,
-            name,
-            phone,
-            address,
-            items: resolvedItems,
-            status: 'PENDING',
-            deliveryCategory: effectiveCategory,
-            deliveryFeeCents: authoritativeDeliveryFeeCents,
-            pricingVersion: feeConfig.pricingVersion || 1,
-            adpOperatorId,
-            collectionVerificationCode,
-          });
+    const originUrl =
+      (req.headers.origin as string) ||
+      `${req.protocol}://${req.get('host')}` ||
+      'https://www.affyfoodbank.com.ng';
 
-          const orderData = resData.data?.order || resData.data || {};
-          return res.json({
-            status: 'success',
-            orderReference,
-            processorReference: orderData?.processorReference || resData.data?.processorReference,
-            data: resData.data,
-            deliveryCategory: effectiveCategory,
-            deliveryFeeCents: authoritativeDeliveryFeeCents,
-            pricingVersion: feeConfig.pricingVersion || 1,
-            collectionVerificationCode: effectiveCategory === 'WITHIN_ZONE' ? collectionVerificationCode : undefined,
-            checkoutUrl:
-              resData.data?.checkout_url ||
-              orderData?.checkoutUrl ||
-              `https://payment-interface.transactpay.ai/?orderId=${orderReference}`,
-            otherPaymentOptions: resData.data?.otherPaymentOptions || [],
-            message: 'Order created successfully with TransactPay PSSP',
-          });
-        } else {
-          console.warn('[TransactPay API] Non-success response:', resData);
-        }
+    const result = await marketplacePaymentService.retryOrderPayment(req.user.sub, orderId, originUrl);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
-      } catch (tpErr: any) {
-        console.warn('[TransactPay] Live gateway error:', tpErr.message);
-      }
-    }
-
-    // Gateway unavailable. In production we must fail closed rather than hand the
-    // customer a simulated account number that cannot collect real payment.
-    if (process.env.NODE_ENV === 'production') {
-      throw new BadRequestError(
-        'Payment gateway is temporarily unavailable. No order was created and no payment was taken. Please try again shortly.'
-      );
-    }
-
-    // Local development sandbox simulation only.
-    await recordOrderInDatabase({
-      orderReference,
-      amountCents: Math.round(Number(finalAmountNaira) * 100),
-      email,
-      name,
-      phone,
-      address,
-      items: resolvedItems,
-      status: 'PENDING',
-      deliveryCategory: effectiveCategory,
-      deliveryFeeCents: authoritativeDeliveryFeeCents,
-      pricingVersion: feeConfig.pricingVersion || 1,
-      adpOperatorId,
-      collectionVerificationCode,
-    });
-
-    const virtualAccountNumber = `79${Math.floor(10000000 + Math.random() * 90000000)}`;
-    res.json({
-      status: 'success',
-      orderReference,
-      amountNaira: finalAmountNaira,
-      deliveryCategory: effectiveCategory,
-      deliveryFeeCents: authoritativeDeliveryFeeCents,
-      pricingVersion: feeConfig.pricingVersion || 1,
-      collectionVerificationCode: effectiveCategory === 'WITHIN_ZONE' ? collectionVerificationCode : undefined,
-      provider: 'transactpay',
-      isSandbox: true,
-      virtualAccount: {
-        bankName: 'Wema Bank (TransactPay PSSP)',
-        accountNumber: virtualAccountNumber,
-        accountName: `Affy FoodBank - ${firstname}`,
-      },
-      message: 'TransactPay order created successfully',
-    });
+/**
+ * GET /api/v1/payments/transactpay/status/:reference
+ * Customer-facing payment status lookup & server-side verification trigger.
+ */
+router.get('/transactpay/status/:reference', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!req.user?.sub) throw new UnauthorizedError('Authentication required');
+    const outcome = await marketplacePaymentService.verifyAndConfirmPayment(
+      req.params.reference,
+      req.user.sub,
+      false,
+    );
+    res.json({ status: 'success', ...outcome });
   } catch (err) {
     next(err);
   }
@@ -640,139 +454,40 @@ router.post('/transactpay/create-order', async (req: Request, res: Response, nex
 
 /**
  * POST /api/v1/payments/transactpay/verify
- * Confirms payment from TransactPay gateway verification endpoint.
- * Specification: https://transactpay.readme.io/reference/post_payment-order-verify-1.md
- *
- * TransactPay verify body field is `orderReference` (NOT `reference`).
- * Success statusCode from TransactPay is '00'.
- * Payment statusId 5 = Successful, 1 = Initiated/Pending.
+ * Confirms payment from TransactPay gateway verification endpoint (shared function).
  */
-router.post('/transactpay/verify', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/transactpay/verify', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    if (!req.user?.sub) throw new UnauthorizedError('Authentication required');
     const { reference } = req.body;
     if (!reference) {
       throw new BadRequestError('Transaction reference is required');
     }
 
-    const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || '';
-    let gatewayVerified = false;
-    let gatewayData: any = null;
-    let gatewayReachable = false;
+    const isAdmin =
+      req.user.role === 'Admin' ||
+      req.user.role === 'SuperAdmin' ||
+      req.user.role === 'FinanceStaff';
 
-    // Call TransactPay Live Verify API
-    // Body must use `orderReference` per TransactPay spec
-    try {
-      const tpRes = await fetch(`${TRANSACTPAY_BASE_URL}/payment/order/verify`, {
-        method: 'POST',
-        headers: {
-          'accept': 'application/json',
-          'content-type': 'application/json',
-          'api-key': publicKey,
-        },
-        body: JSON.stringify({ orderReference: reference }),
-      });
-
-      const resData: any = await tpRes.json();
-      console.log('[TransactPay Verify] Gateway response:', JSON.stringify(resData));
-      gatewayReachable = true;
-
-      // TransactPay verify success statusCode is '00'
-      if (resData.statusCode === '00' || resData.status === 'success') {
-        gatewayData = resData.data || resData;
-
-        // statusId 5 = Successful, statusId 1 = Initiated (pending)
-        const statusId = gatewayData?.statusId ?? gatewayData?.order?.statusId;
-        const statusStr = (gatewayData?.status || gatewayData?.order?.status || '').toLowerCase();
-
-        if (statusId === 5 || statusStr === 'successful') {
-          gatewayVerified = true;
-        } else if (statusId === 1 || statusStr === 'initiated' || statusStr === 'pending') {
-          // Order exists but payment is still pending — not yet verified
-          gatewayVerified = false;
-        }
-      } else {
-        // Gateway returned an error (e.g. "Cannot find this payment link")
-        console.warn('[TransactPay Verify] Gateway returned error:', resData?.statusDescription || resData?.message);
-      }
-    } catch (tpErr: any) {
-      console.warn('[TransactPay Verify] Network error reaching gateway:', tpErr.message);
-      gatewayReachable = false;
-    }
-
-    // Fail closed: payment is only verified when the gateway explicitly confirms it.
-    // The previous sandbox-reference escape hatch could mark an unpaid order paid
-    // whenever the gateway was unreachable. It is now limited to non-production.
-    const isSandboxRef = reference.startsWith('TP_') || reference.startsWith('WLT_');
-    const isVerified =
-      gatewayVerified ||
-      (process.env.NODE_ENV !== 'production' && !gatewayReachable && isSandboxRef);
-
-    // Update the purchase ledger and linked order only after verified payment.
-    if (isVerified) {
-      try {
-        const existingTx = await prisma.walletTransaction.findUnique({
-          where: { reference },
-        });
-        if (existingTx) {
-          await prisma.walletTransaction.update({
-            where: { reference },
-            data: {
-              status: 'SUCCESSFUL',
-              providerReference:
-                gatewayData?.paymentReference ||
-                gatewayData?.order?.processorReference ||
-                existingTx.providerReference,
-            },
-          });
-
-          // Advance the linked food order from PENDING once money is confirmed.
-          const orderIdMatch = (existingTx.description || '').match(/\[order:([0-9a-fA-F-]{36})\]/);
-          if (orderIdMatch && existingTx.type === 'PURCHASE') {
-            await prisma.order.updateMany({
-              where: { id: orderIdMatch[1], status: 'PENDING' },
-              data: { status: 'PROCESSING' },
-            });
-            await prisma.delivery.updateMany({
-              where: { orderId: orderIdMatch[1], status: 'PENDING' },
-              data: { status: 'READY_FOR_DISPATCH' },
-            });
-          }
-        }
-      } catch (e: any) {
-        console.warn('[TransactPay Verify] Could not update order/payment status:', e.message);
-      }
-
-      // Send Resend confirmation email
-      const customerEmail = gatewayData?.customer?.email || req.body?.email;
-      const chargedAmount = Number(
-        gatewayData?.totalAmountCharged || gatewayData?.order?.amount || req.body?.amountNaira || 0
-      );
-      if (customerEmail) {
-        sendOrderReceiptEmail({
-          to: customerEmail,
-          orderReference: reference,
-          amountNaira: chargedAmount,
-          channel: gatewayData?.paymentMethod || 'TransactPay Gateway',
-        }).catch((e) => console.warn('[Email] Receipt email note:', e.message));
-
-        sendAdminOrderAlert({
-          orderReference: reference,
-          amountNaira: chargedAmount,
-          customerEmail,
-        }).catch((e) => console.warn('[Email] Admin alert note:', e.message));
-      }
-    }
+    const outcome = await marketplacePaymentService.verifyAndConfirmPayment(
+      reference,
+      req.user.sub,
+      isAdmin,
+    );
 
     res.json({
       status: 'success',
-      reference,
-      processorReference: gatewayData?.paymentReference || gatewayData?.order?.processorReference || null,
-      verified: isVerified,
-      orderStatus: gatewayData?.status || gatewayData?.order?.status || (isVerified ? 'Successful' : 'Pending'),
-      amount: gatewayData?.totalAmountCharged || gatewayData?.order?.amount || null,
-      paidAt: gatewayData?.dateUpdated || new Date().toISOString(),
-      channel: gatewayData?.paymentMethod || 'TRANSACTPAY',
-      message: isVerified ? 'Payment verified successfully via TransactPay' : 'Payment not yet confirmed — please wait a moment and try again',
+      reference: outcome.reference,
+      processorReference: outcome.providerReference,
+      verified: outcome.verified,
+      paymentStatus: outcome.paymentStatus,
+      orderStatus: outcome.orderStatus,
+      orderReference: outcome.orderReference,
+      orderId: outcome.orderId,
+      amount: outcome.amountCents / 100,
+      paidAt: outcome.verifiedAt,
+      channel: outcome.channel,
+      message: outcome.message,
     });
   } catch (err) {
     next(err);
@@ -920,19 +635,69 @@ router.post('/transactpay/webhook/payout', async (req: Request, res: Response) =
 });
 
 /**
+ * POST /api/v1/payments/transactpay/webhook/order
+ * Marketplace order webhook: authenticates, stores raw event first, returns 200,
+ * and triggers server-side Verify Order immediately on receipt.
+ */
+router.post('/transactpay/webhook/order', async (req: Request, res: Response) => {
+  if (!isAuthorizedWebhook(req)) {
+    return res.status(401).json({ status: 'error', message: 'Unauthorized webhook request' });
+  }
+
+  const payload = req.body || {};
+  const data = payload?.data || payload?.Data || payload;
+  const ref = String(data?.orderReference || data?.OrderReference || data?.reference || data?.Reference || '').trim();
+  const providerRef = String(data?.paymentReference || data?.PaymentReference || data?.processorReference || '').trim();
+  const eventKey = `${ref || 'unknown'}:${providerRef || Date.now()}`;
+
+  if (supabaseAdmin) {
+    await supabaseAdmin
+      .from('MarketplaceWebhookEvent')
+      .upsert(
+        {
+          eventKey,
+          reference: ref || null,
+          providerReference: providerRef || null,
+          rawPayload: payload,
+        },
+        { onConflict: 'eventKey', ignoreDuplicates: true },
+      );
+  }
+
+  if (ref) {
+    try {
+      await marketplacePaymentService.verifyAndConfirmPayment(ref, undefined, true);
+      if (supabaseAdmin) {
+        await supabaseAdmin
+          .from('MarketplaceWebhookEvent')
+          .update({ processed: true, processedAt: new Date().toISOString() })
+          .eq('eventKey', eventKey);
+      }
+    } catch (err: any) {
+      logger.warn('[TransactPay Order Webhook] Verification note:', err?.message);
+    }
+  }
+
+  return res.status(200).json({ status: 'received', eventKey });
+});
+
+/**
  * POST /api/v1/payments/transactpay/webhook
- * Unified fallback webhook handler routing to funding or payout handler based on payload shape.
+ * Unified webhook router: routes payout, order, or legacy funding events.
  */
 router.post('/transactpay/webhook', async (req: Request, res: Response) => {
   const payload = req.body || {};
   const data = payload?.data || payload?.Data || payload;
 
   if (data?.PayoutReference || payload?.PayoutReference || data?.clientReference?.startsWith('WLT_WDR_')) {
-    // Payout event
     return (router as any).handle({ ...req, url: '/transactpay/webhook/payout' }, res);
   }
 
-  // Otherwise, default to funding / deposit event
+  const ref = String(data?.orderReference || data?.OrderReference || data?.reference || data?.Reference || '');
+  if (ref.startsWith('AFB-PAY-')) {
+    return (router as any).handle({ ...req, url: '/transactpay/webhook/order' }, res);
+  }
+
   return (router as any).handle({ ...req, url: '/transactpay/webhook/funding' }, res);
 });
 
@@ -1302,11 +1067,34 @@ router.post('/transactpay/payout/reconcile-stale', async (req: Request, res: Res
   }
 });
 
+/**
+ * POST /api/v1/payments/transactpay/orders/reconcile-stale
+ * Daily cron / admin trigger: re-verifies stale pending marketplace payments and permanently
+ * deletes unpaid pending orders older than 24 hours.
+ */
+router.post('/transactpay/orders/reconcile-stale', async (req: Request, res: Response, next: NextFunction) => {
+  const cronHeader = req.headers['x-vercel-cron'];
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+
+  const isCron = Boolean(cronHeader) || (cronSecret ? authHeader === cronSecret.trim() : false);
+  if (!isCron && !isAuthorizedWebhook(req)) {
+    return res.status(401).json({ status: 'error', message: 'Unauthorized cron request' });
+  }
+
+  try {
+    const result = await marketplacePaymentService.reconcileAndDeleteStalePendingOrders();
+    res.json({ status: 'success', ...result });
+  } catch (err) {
+    next(err);
+  }
+});
+
 const transactPayConfigRateWindow = new Map<string, { count: number; resetAt: number }>();
 
 /**
  * GET /api/v1/payments/transactpay/config
- * Exposes TransactPay RSA public key and public key for Standard Kit client encryption.
+ * Returns only public merchant display metadata (no secret or encryption keys needed on frontend).
  * Rate-limited per IP (60 requests/minute).
  */
 router.get('/transactpay/config', (req: Request, res: Response) => {
@@ -1325,19 +1113,17 @@ router.get('/transactpay/config', (req: Request, res: Response) => {
     }
   }
 
-  const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY;
-  const encryptionKey = process.env.TRANSACTPAY_ENCRYPTION_KEY;
-  if (!publicKey || !encryptionKey) {
+  const publicKey = process.env.TRANSACTPAY_PUBLIC_KEY || process.env.TRANSACTPAY_PUBLIC_KEY_TEST;
+  if (!publicKey) {
     return res.status(503).json({
       status: 'error',
       message: 'TransactPay is not configured on this deployment',
     });
   }
   res.json({
-    publicKey,
-    encryptionKey,
     environment: process.env.TRANSACTPAY_ENVIRONMENT || 'TEST',
     accountName: 'Affy FoodBank',
+    hostedCheckoutOnly: true,
   });
 });
 
