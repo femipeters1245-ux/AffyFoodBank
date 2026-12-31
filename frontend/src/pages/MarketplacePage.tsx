@@ -11,13 +11,17 @@ import { supabaseProducts, SupabaseProduct, INITIAL_FALLBACK_PRODUCTS } from '..
 
 const CATEGORY_ICONS: Record<string, string> = {
   'All Items': '🛒',
-  'Grains & Flours': '🌾',
-  'Oils & Fats': '🛢️',
-  'Provisions & Breakfast': '🍞',
-  'Soup Ingredients': '🍲',
-  'Tubers & Roots': '🍠',
-  'Proteins & Seasoning': '🥩',
-  'Vegetables & Fresh Farm': '🥬',
+  'RICE, BEANS AND GARRI': '🌾',
+  'SPAGHETTI AND NOODLES': '🍝',
+  'COOKING OIL AND EGGS': '🥚',
+  'BUTTER AND MARGARINE': '🧈',
+  'SEASONING CUBES AND SALT': '🧂',
+  'SEMOLINA': '🥣',
+  'TOMATO PASTE': '🍅',
+  'FRESH VEGETABLES AND PEPPERS': '🌶️',
+  'SPICES AND COOKING INGREDIENTS': '🌿',
+  'CANNED FISH': '🐟',
+  'BEVERAGES AND BREAKFAST PRODUCTS': '☕',
 };
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -68,20 +72,26 @@ export const MarketplacePage: React.FC = () => {
 
   const categoriesRef = useRef<HTMLDivElement>(null);
 
-  // Derive category list dynamically from loaded products, keeping standard categories first
-  const STANDARD_CATEGORIES = [
-    'All Items',
-    'Grains & Flours',
-    'Oils & Fats',
-    'Provisions & Breakfast',
-    'Soup Ingredients',
-    'Tubers & Roots',
+  // Derive category list dynamically from loaded products
+  const ORDERED_CATEGORIES = [
+    'RICE, BEANS AND GARRI',
+    'SPAGHETTI AND NOODLES',
+    'COOKING OIL AND EGGS',
+    'BUTTER AND MARGARINE',
+    'SEASONING CUBES AND SALT',
+    'SEMOLINA',
+    'TOMATO PASTE',
+    'FRESH VEGETABLES AND PEPPERS',
+    'SPICES AND COOKING INGREDIENTS',
+    'CANNED FISH',
+    'BEVERAGES AND BREAKFAST PRODUCTS',
   ];
 
-  const dbCategories = Array.from(new Set(products.map((p) => p.category?.name).filter(Boolean) as string[])).sort();
+  const dbCategories = Array.from(new Set(products.map((p) => p.category?.name).filter(Boolean) as string[]));
   const categories = [
     'All Items',
-    ...Array.from(new Set([...STANDARD_CATEGORIES.slice(1), ...dbCategories])),
+    ...ORDERED_CATEGORIES.filter((c) => dbCategories.includes(c)),
+    ...dbCategories.filter((c) => !ORDERED_CATEGORIES.includes(c)).sort(),
   ];
 
   const loadProducts = useCallback(async () => {
