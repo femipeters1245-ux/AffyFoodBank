@@ -5297,11 +5297,29 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               {/* Footer */}
-              <div className="shrink-0 border-t border-slate-100 bg-slate-50 px-5 py-4 flex items-center justify-between gap-3">
-                <div className="text-xs text-slate-500">
-                  <span className="font-bold text-slate-700">Live Total: </span>
-                  <span className="font-black text-brand-700 text-sm">{formatNaira(draftTotalCents)}</span>
-                  {draftItems.length > 0 && <span className="ml-1 text-[10px]">({draftItems.length} items — server validates on save)</span>}
+              <div className="shrink-0 border-t border-slate-100 bg-slate-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-slate-600 space-y-0.5">
+                  <div>
+                    <span className="font-bold text-slate-700">Items Total: </span>
+                    <span className="font-black text-slate-900">{formatNaira(draftTotalCents)}</span>
+                    <span className="mx-1.5 text-slate-300">|</span>
+                    <span className="font-bold text-slate-700">Bundle Price: </span>
+                    <span className="font-black text-brand-700">
+                      {formatNaira(editingPackage.priceCents || draftTotalCents)}
+                    </span>
+                  </div>
+                  {(() => {
+                    const bundleCents = editingPackage.priceCents || draftTotalCents;
+                    const savingCents = draftTotalCents - bundleCents;
+                    const pct = draftTotalCents > 0 ? Math.round((savingCents / draftTotalCents) * 100) : 0;
+                    return (
+                      <div className={`text-[11px] font-bold ${savingCents >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {savingCents >= 0
+                          ? `Customer Saving: ${formatNaira(savingCents)} (${pct}%)`
+                          : `Bundle costs ${formatNaira(Math.abs(savingCents))} MORE than items separately`}
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="flex gap-2">
                   <button

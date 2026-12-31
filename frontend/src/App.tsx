@@ -8,6 +8,7 @@ import { Footer } from './components/Footer';
 import { CartDrawer } from './components/CartDrawer';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { PersistentBasketBar } from './components/PersistentBasketBar';
+import { ScrollToTopButton, ScrollToTopOnRouteChange } from './components/ScrollToTopButton';
 import { ProtectedRoute } from './components/ProtectedRoute';
 
 import { MarketplacePage } from './pages/MarketplacePage';
@@ -24,6 +25,7 @@ import { AdpDashboardPage } from './pages/AdpDashboardPage';
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
+      <ScrollToTopOnRouteChange />
       <AuthProvider>
         <CartProvider>
           <div className="min-h-screen flex flex-col bg-slate-50 selection:bg-brand-500 selection:text-white relative">
@@ -77,6 +79,7 @@ export const App: React.FC = () => {
             <Footer />
             <CartDrawer />
             <PersistentBasketBar />
+            <ScrollToTopButton />
             <MobileBottomNav />
           </div>
         </CartProvider>
