@@ -231,7 +231,6 @@ class MarketplacePaymentService {
       paymentStatus: 'PENDING',
       adpOperatorId: validAdpOperator ? validAdpOperator.id : null,
       adpSnapshot,
-      collectionVerificationCode,
       createdAt: nowIso,
       updatedAt: nowIso,
     });
