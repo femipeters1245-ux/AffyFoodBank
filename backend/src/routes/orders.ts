@@ -176,11 +176,14 @@ router.get(['/', '/me'], authenticate, async (req: Request, res: Response, next:
           const rawItems = itemsByOrder.get(ord.id) || [];
           const notes = del?.notes || '';
           const refMatch = notes.match(/Order Reference:\s*([^\s.]+)/i);
-          const orderReference = refMatch ? refMatch[1] : `AFB-ORD-${ord.id.slice(0, 8).toUpperCase()}`;
+          const orderReference =
+            ord.orderReference ||
+            (refMatch ? refMatch[1] : `AFB-ORD-${ord.id.slice(0, 8).toUpperCase()}`);
 
           return {
             id: ord.id,
             orderReference,
+            paymentStatus: ord.paymentStatus || 'PENDING',
             status: ord.status,
             deliveryStatus: del?.status || 'PENDING',
             totalAmountCents: Number(ord.totalAmountCents || 0),
@@ -316,13 +319,24 @@ router.get(['/track/:reference', '/:reference'], async (req: Request, res: Respo
 
     if (!order && supabaseAdmin) {
       try {
-        const { data: sbOrders } = await supabaseAdmin
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reference);
+        let targetOrder: any = null;
+
+        const { data: byRef } = await supabaseAdmin
           .from('Order')
           .select('*')
-          .eq('id', reference)
-          .limit(1);
+          .eq('orderReference', reference)
+          .maybeSingle();
+        if (byRef) targetOrder = byRef;
 
-        let targetOrder = sbOrders && sbOrders[0] ? sbOrders[0] : null;
+        if (!targetOrder && isUuid) {
+          const { data: byId } = await supabaseAdmin
+            .from('Order')
+            .select('*')
+            .eq('id', reference)
+            .maybeSingle();
+          if (byId) targetOrder = byId;
+        }
 
         if (!targetOrder) {
           const { data: deliveries } = await supabaseAdmin
@@ -362,6 +376,8 @@ router.get(['/track/:reference', '/:reference'], async (req: Request, res: Respo
 
           order = {
             id: targetOrder.id,
+            orderReference: targetOrder.orderReference || `AFB-ORD-${targetOrder.id.slice(0, 8).toUpperCase()}`,
+            paymentStatus: targetOrder.paymentStatus || 'PENDING',
             status: targetOrder.status,
             currency: targetOrder.currency || 'NGN',
             totalAmountCents: Number(targetOrder.totalAmountCents || 0),

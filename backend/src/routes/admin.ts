@@ -630,7 +630,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
 
         const notes = delivery?.notes || '';
         const refMatch = notes.match(/Order Reference:\s*([^\s.]+)/i);
-        const reference = refMatch ? refMatch[1] : `AFB-ORD-${o.id.slice(0, 8).toUpperCase()}`;
+        const reference =
+          o.orderReference ||
+          (refMatch ? refMatch[1] : `AFB-ORD-${o.id.slice(0, 8).toUpperCase()}`);
 
         const custMatch = notes.match(/Customer:\s*([^.]+)/i);
         const customerName = custMatch
@@ -670,7 +672,9 @@ router.get('/orders', async (_req: Request, res: Response, _next: NextFunction) 
           itemsSummary,
           totalAmountCents: Number(o.totalAmountCents || 0),
           paymentChannel: (o.walletId ? 'Wallet' : 'TransactPay') as 'Wallet' | 'TransactPay',
-          paymentStatus: (o.status === 'CANCELLED' || o.status === 'FAILED'
+          paymentStatus: (o.paymentStatus === 'PAID' || o.paymentStatus === 'PAID_STOCK_REVIEW'
+            ? 'PAID'
+            : o.status === 'CANCELLED' || o.status === 'FAILED'
             ? 'FAILED'
             : o.status === 'PENDING'
             ? 'PENDING'
@@ -1664,32 +1668,39 @@ router.get('/finance/payments', requireRole('FinanceStaff'), async (_req: Reques
   try {
     let rows: any[] = [];
     if (supabaseAdmin) {
-      const [{ data: ordersData }, { data: deliveries }, { data: profiles }, { data: users }] = await Promise.all([
+      const [{ data: ordersData }, { data: deliveries }, { data: profiles }, { data: users }, { data: mpPayments }] = await Promise.all([
         supabaseAdmin.from('Order').select('*').order('createdAt', { ascending: false }).limit(200),
         supabaseAdmin.from('Delivery').select('orderId, status, notes'),
         supabaseAdmin.from('CustomerProfile').select('id, userId'),
         supabaseAdmin.from('User').select('id, email, firstName, lastName'),
+        supabaseAdmin.from('MarketplacePayment').select('*').order('createdAt', { ascending: false }).limit(400),
       ]);
       const delMap = new Map((deliveries || []).map((d: any) => [d.orderId, d]));
       const userMap = new Map((users || []).map((u: any) => [u.id, u]));
       const profMap = new Map((profiles || []).map((p: any) => [p.id, userMap.get(p.userId)]));
+      const mpMap = new Map<string, any>();
+      for (const mp of (mpPayments || [])) {
+        if (!mpMap.has(mp.orderId)) mpMap.set(mp.orderId, mp);
+      }
 
       rows = (ordersData || []).map((o: any) => {
         const u = profMap.get(o.customerProfileId);
         const del = delMap.get(o.id);
+        const mp = mpMap.get(o.id);
+        const snapshot = (typeof o.adpSnapshot === 'object' && o.adpSnapshot !== null) ? o.adpSnapshot : {};
         return {
           id: o.id,
           orderReference: o.orderReference || o.id.slice(0, 8).toUpperCase(),
-          paymentReference: o.paymentReference || o.orderReference || o.id,
+          paymentReference: mp?.reference || o.orderReference || o.id,
           customerName: u ? `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email : 'Customer',
           customerEmail: u?.email || '',
-          amountCents: Number(o.totalAmountCents ?? o.totalCents ?? 0),
-          deliveryFeeCents: Number(o.deliveryFeeAppliedCents ?? o.deliveryFeeCents ?? 0),
-          paymentStatus: o.status || 'PENDING',
+          amountCents: Number(o.totalAmountCents ?? 0),
+          deliveryFeeCents: Number(snapshot.deliveryFeeAppliedCents ?? 0),
+          paymentStatus: mp?.status || o.paymentStatus || o.status || 'PENDING',
           deliveryStatus: del?.status || 'PENDING',
-          channel: o.paymentChannel || 'TransactPay',
+          channel: mp?.channel || 'TransactPay',
           createdAt: o.createdAt,
-          paidAt: o.paidAt || null,
+          paidAt: mp?.verifiedAt || null,
         };
       });
     }

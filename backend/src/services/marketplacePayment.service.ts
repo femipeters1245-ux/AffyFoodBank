@@ -20,7 +20,8 @@ function getTransactPayEncryptionKey(): string {
 }
 
 function generateUniqueRef(prefix: string): string {
-  return `${prefix}-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return `${prefix}-${datePart}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
 export interface CreateMarketplaceCheckoutInput {
@@ -199,8 +200,8 @@ class MarketplacePaymentService {
 
     // 4. Create Order, OrderItem, Delivery & MarketplacePayment BEFORE calling TransactPay
     const orderId = uuidv4();
-    const orderReference = generateUniqueRef('AFB-ORD');
-    const paymentReference = generateUniqueRef('AFB-PAY');
+    let orderReference = generateUniqueRef('AFB-ORD');
+    let paymentReference = generateUniqueRef('AFB-PAY');
     const nowIso = new Date().toISOString();
 
     const adpSnapshot = validAdpOperator
@@ -221,19 +222,25 @@ class MarketplacePaymentService {
           assignedAt: nowIso,
         };
 
-    const { error: ordErr } = await supabaseAdmin.from('Order').insert({
-      id: orderId,
-      customerProfileId: profile.id,
-      totalAmountCents,
-      currency: 'NGN',
-      status: 'PENDING',
-      orderReference,
-      paymentStatus: 'PENDING',
-      adpOperatorId: validAdpOperator ? validAdpOperator.id : null,
-      adpSnapshot,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
+    let ordErr: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await supabaseAdmin.from('Order').insert({
+        id: orderId,
+        customerProfileId: profile.id,
+        totalAmountCents,
+        currency: 'NGN',
+        status: 'PENDING',
+        orderReference,
+        paymentStatus: 'PENDING',
+        adpOperatorId: validAdpOperator ? validAdpOperator.id : null,
+        adpSnapshot,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      ordErr = res.error;
+      if (!ordErr || ordErr.code !== '23505') break;
+      orderReference = generateUniqueRef('AFB-ORD');
+    }
 
     if (ordErr) {
       throw new BadRequestError(`Failed to create order: ${ordErr.message}`);
@@ -260,24 +267,30 @@ class MarketplacePaymentService {
       orderId,
       status: 'PENDING',
       notes: validAdpOperator
-        ? `[ADP Pickup Port: ${validAdpOperator.hostelName}] Ref: ${orderReference}. Customer: ${customerName}. Phone: ${customerPhone}.`
-        : `Order Ref: ${orderReference}. Customer: ${customerName}. Phone: ${customerPhone}. Address: ${input.address}`,
+        ? `[ADP Pickup Port: ${validAdpOperator.hostelName}] Order Reference: ${orderReference}. Customer: ${customerName}. Phone: ${customerPhone}.`
+        : `Order Reference: ${orderReference}. Customer: ${customerName}. Phone: ${customerPhone}. Address: ${input.address}`,
       createdAt: nowIso,
       updatedAt: nowIso,
     });
 
     const paymentId = uuidv4();
-    const { error: payErr } = await supabaseAdmin.from('MarketplacePayment').insert({
-      id: paymentId,
-      orderId,
-      customerProfileId: profile.id,
-      reference: paymentReference,
-      amountCents: totalAmountCents,
-      currency: 'NGN',
-      status: 'PENDING',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
+    let payErr: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await supabaseAdmin.from('MarketplacePayment').insert({
+        id: paymentId,
+        orderId,
+        customerProfileId: profile.id,
+        reference: paymentReference,
+        amountCents: totalAmountCents,
+        currency: 'NGN',
+        status: 'PENDING',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      payErr = res.error;
+      if (!payErr || payErr.code !== '23505') break;
+      paymentReference = generateUniqueRef('AFB-PAY');
+    }
 
     if (payErr) {
       await supabaseAdmin.from('Order').delete().eq('id', orderId);

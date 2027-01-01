@@ -2,6 +2,11 @@
 -- Additive, reversible migration for server-verified TransactPay Marketplace Payments.
 -- Rollback: backend/migrations/014_marketplace_payments_rollback.sql
 
+CREATE TABLE IF NOT EXISTS "Order_backup_pre_orderfix" AS TABLE "Order";
+CREATE TABLE IF NOT EXISTS "OrderItem_backup_pre_orderfix" AS TABLE "OrderItem";
+CREATE TABLE IF NOT EXISTS "Delivery_backup_pre_orderfix" AS TABLE "Delivery";
+CREATE TABLE IF NOT EXISTS "Inventory_backup_pre_orderfix" AS TABLE "Inventory";
+
 ALTER TABLE IF EXISTS "Order"
   ADD COLUMN IF NOT EXISTS "orderReference" TEXT,
   ADD COLUMN IF NOT EXISTS "paymentStatus" TEXT NOT NULL DEFAULT 'PENDING';
@@ -88,7 +93,7 @@ BEGIN
   WHERE "id" = v_pay."id";
 
   FOR v_item IN
-    SELECT "productId", "quantity" FROM "OrderItem" WHERE "orderId" = v_pay."orderId"
+    SELECT "productId", "quantity" FROM "OrderItem" WHERE "orderId"::text = v_pay."orderId"::text
   LOOP
     SELECT "quantity" INTO v_cur_qty
     FROM "Inventory"
@@ -115,7 +120,7 @@ BEGIN
   UPDATE "Delivery"
   SET "status" = 'READY_FOR_DISPATCH',
       "updatedAt" = NOW()
-  WHERE "orderId" = v_pay."orderId" AND "status" = 'PENDING';
+  WHERE "orderId"::text = v_pay."orderId"::text AND "status" = 'PENDING';
 
   RETURN jsonb_build_object(
     'ok', true,
@@ -125,3 +130,5 @@ BEGIN
   );
 END;
 $$;
+
+NOTIFY pgrst, 'reload schema';

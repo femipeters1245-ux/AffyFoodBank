@@ -6,3 +6,4 @@ DROP INDEX IF EXISTS "uq_order_order_reference";
 ALTER TABLE IF EXISTS "Order"
   DROP COLUMN IF EXISTS "paymentStatus",
   DROP COLUMN IF EXISTS "orderReference";
+NOTIFY pgrst, 'reload schema';
